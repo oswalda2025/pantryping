@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage(ProfileKeys.name) private var name = ""
     @AppStorage(ProfileKeys.householdType) private var householdRaw = HouseholdType.solo.rawValue
     @AppStorage(FoodLookup.usdaKeyStorageKey) private var usdaKey = ""
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -34,7 +35,21 @@ struct SettingsView: View {
                 } header: {
                     Text("Profile")
                 } footer: {
-                    Text("Your profile and groceries are stored only on this iPhone. Signing in with Apple and iCloud backup are planned for a later version.")
+                    Text("Your profile and food are stored only on this iPhone. Signing in with Apple and iCloud backup are planned for a later version.")
+                }
+
+                Section {
+                    Picker("Mode", selection: $mode) {
+                        ForEach(AppMode.allCases) { mode in
+                            Label(mode.title, systemImage: mode.systemImage).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } header: {
+                    Text("Mode")
+                } footer: {
+                    Text("\(mode.subtitle) Switching never deletes or changes your food, meals, or logged nutrition — it only changes what's shown.")
                 }
 
                 Section {
@@ -49,7 +64,7 @@ struct SettingsView: View {
                         .font(.callout)
                     }
                 } footer: {
-                    Text("A daily reminder at 9 AM when groceries or prepared meals have 3, 2, 1, or 0 days left. Finished and thrown-away items never get reminders.")
+                    Text("A daily reminder at 9 AM when items or prepared meals have 3, 2, 1, or 0 days left. Used-up and thrown-away items never get reminders.")
                 }
 
                 Section {
@@ -73,11 +88,11 @@ struct SettingsView: View {
                 // "Try Sample Groceries" on the empty Kitchen screen.
                 #if DEBUG
                 Section {
-                    Button("Add Sample Groceries") {
+                    Button("Add Sample Items") {
                         SampleData.insertSampleGroceries(into: modelContext)
                     }
                 } footer: {
-                    Text("Developer builds only. Adds demo groceries to your real data.")
+                    Text("Developer builds only. Adds demo items to your real data.")
                 }
                 #endif
 

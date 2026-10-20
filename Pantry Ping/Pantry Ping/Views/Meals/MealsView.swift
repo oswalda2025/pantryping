@@ -131,6 +131,10 @@ struct MealDetailView: View {
     @State private var isEditing = false
     @State private var isConfirmingDelete = false
     @State private var deleteWhenClosed = false
+    @State private var isConfirmingUndo = false
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
+    @State private var undoWhenClosed = false
+    @State private var errorMessage: String?
 
     var body: some View {
         if meal.isDeleted || meal.modelContext == nil {
@@ -171,12 +175,12 @@ struct MealDetailView: View {
             if meal.status == .active {
                 Section {
                     Button("Eat a Portion", systemImage: "fork.knife") { isEating = true }
-                    Button("Finished", systemImage: "checkmark.circle") {
+                    Button("Used Up", systemImage: "checkmark.circle") {
                         meal.status = .used
                         dismiss()
                     }
                     .tint(.green)
-                    Button("Threw Away", systemImage: "trash") {
+                    Button("Thrown Away", systemImage: "trash") {
                         meal.status = .discarded
                         dismiss()
                     }
@@ -192,7 +196,9 @@ struct MealDetailView: View {
                 }
             }
 
-            nutritionSection
+            if mode.showsNutrition {
+                nutritionSection
+            }
 
             if let ingredients = meal.ingredients, !ingredients.isEmpty {
                 Section("Ingredients") {
@@ -202,7 +208,8 @@ struct MealDetailView: View {
                         } label: {
                             VStack(alignment: .leading) {
                                 Text(ingredient.name)
-                                Text(ingredient.fromInventory ? "From your kitchen" : "Not tracked")
+                                Text(ingredient.isLockedForCorrection ? "From your kitchen · can't be changed here"
+                                     : ingredient.fromInventory ? "From your kitchen" : "Not tracked")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -233,10 +240,22 @@ struct MealDetailView: View {
                 }
             }
 
+            if meal.canUndoMealPrep {
+                Section {
+                    Button("Undo Meal Prep", systemImage: "arrow.uturn.backward") { isConfirmingUndo = true }
+                } footer: {
+                    Text("Recorded by mistake? This puts every ingredient back into your kitchen and removes the meal. Only possible before any of it is eaten.")
+                }
+            }
+
+            if let errorMessage {
+                Section { Text(errorMessage).foregroundStyle(.red) }
+            }
+
             Section {
                 Button("Delete Meal", role: .destructive) { isConfirmingDelete = true }
             } footer: {
-                Text("Deleting doesn't put ingredients back or remove what you've logged eating.")
+                Text("Deleting removes this meal's record. Its ingredients stay used — they were cooked into it — and what you've logged eating stays in your log. To fix an amount, tap Edit.")
             }
         }
         .navigationTitle(meal.name)
@@ -249,16 +268,35 @@ struct MealDetailView: View {
             EatPortionSheet(meal: meal)
         }
         .sheet(isPresented: $isEditing) {
-            EditMealView(meal: meal)
+            MealFormView(meal: meal)
         }
         .confirmationDialog("Delete \(meal.name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 deleteWhenClosed = true
                 dismiss()
             }
+        } message: {
+            Text("Ingredients won't be put back.")
+        }
+        .confirmationDialog("Undo meal prep for \(meal.name)?", isPresented: $isConfirmingUndo, titleVisibility: .visible) {
+            Button("Undo Meal Prep", role: .destructive) {
+                // Checked now so a problem can be shown; applied once the screen has closed.
+                if let blocker = meal.undoMealPrepBlocker {
+                    errorMessage = blocker
+                } else {
+                    undoWhenClosed = true
+                    dismiss()
+                }
+            }
+        } message: {
+            Text("Every ingredient goes back into your kitchen and the meal is removed.")
         }
         .onDisappear {
-            if deleteWhenClosed { modelContext.delete(meal) }
+            if deleteWhenClosed {
+                modelContext.delete(meal)
+            } else if undoWhenClosed {
+                try? MealPrep.undoMealPrep(meal, in: modelContext)
+            }
         }
     }
 
@@ -312,61 +350,6 @@ struct MealDetailView: View {
             return count == 0
                 ? "No nutrition was entered for this meal."
                 : "Not enough ingredient nutrition to calculate this."
-        }
-    }
-}
-
-// Edits where a meal is stored and its use-by date (with the fridge suggestion).
-struct EditMealView: View {
-    let meal: PreparedMeal
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var name: String
-    @State private var storage: StorageLocation
-    @State private var hasUseByDate: Bool
-    @State private var useByDate: Date
-    @State private var source: ExpirationSource
-    @State private var notes: String
-
-    init(meal: PreparedMeal) {
-        self.meal = meal
-        _name = State(initialValue: meal.name)
-        _storage = State(initialValue: meal.storageLocation)
-        _hasUseByDate = State(initialValue: meal.expirationDate != nil)
-        _useByDate = State(initialValue: meal.expirationDate ?? .now)
-        _source = State(initialValue: meal.expirationSource)
-        _notes = State(initialValue: meal.notes)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Name", text: $name)
-                }
-                MealStorageFields(storage: $storage, preparedDate: meal.preparedDate,
-                                  hasUseByDate: $hasUseByDate, useByDate: $useByDate, source: $source)
-                Section {
-                    TextField("Notes", text: $notes, axis: .vertical).lineLimit(1...4)
-                }
-            }
-            .navigationTitle("Edit Meal")
-            .navigationBarTitleDisplayMode(.inline)
-            .keyboardDoneButton()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty { meal.name = trimmed }
-                        meal.storageLocation = storage
-                        meal.expirationDate = hasUseByDate ? CalendarDay.noon(useByDate) : nil
-                        meal.expirationSource = hasUseByDate ? source : .entered
-                        meal.notes = notes
-                        dismiss()
-                    }
-                }
-            }
         }
     }
 }

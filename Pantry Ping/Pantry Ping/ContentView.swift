@@ -17,6 +17,7 @@ struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
 
     @AppStorage("remindersEnabled") private var remindersEnabled = true
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
     // True when the saved database couldn't be opened this launch (see DatabaseLoader).
     @State private var isShowingDatabaseProblem = DatabaseLoader.failedStoreURL != nil
     @State private var isConfirmingFreshStart = false
@@ -46,8 +47,12 @@ struct ContentView: View {
             Tab("Meals", systemImage: "takeoutbag.and.cup.and.straw") {
                 MealsView()
             }
-            Tab("Log", systemImage: "fork.knife") {
-                FoodLogView()
+            // The Food Log is a Fitness Mode tool; in Casual Mode it's out of the way.
+            // Nothing is deleted — switching back shows it again.
+            if mode == .fitness {
+                Tab("Log", systemImage: "fork.knife") {
+                    FoodLogView()
+                }
             }
             Tab("Shopping", systemImage: "cart") {
                 ShoppingListView()

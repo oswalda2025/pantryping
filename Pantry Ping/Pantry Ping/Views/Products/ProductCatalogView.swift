@@ -78,6 +78,7 @@ struct ProductCatalogView: View {
 // One product: photo, serving, nutrition, and every package bought of it.
 struct ProductDetailView: View {
     let product: Product
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -118,19 +119,25 @@ struct ProductDetailView: View {
                 }
             }
 
-            Section {
-                LabeledContent("Calories", value: NutritionFormat.calories(product.calories))
-                LabeledContent("Carbohydrates", value: NutritionFormat.grams(product.carbs))
-                LabeledContent("Protein", value: NutritionFormat.grams(product.protein))
-                LabeledContent("Fat", value: NutritionFormat.grams(product.fat))
-                if let barcode = product.barcode {
-                    LabeledContent("Barcode", value: barcode)
+            if mode.showsNutrition {
+                Section {
+                    LabeledContent("Calories", value: NutritionFormat.calories(product.calories))
+                    LabeledContent("Carbohydrates", value: NutritionFormat.grams(product.carbs))
+                    LabeledContent("Protein", value: NutritionFormat.grams(product.protein))
+                    LabeledContent("Fat", value: NutritionFormat.grams(product.fat))
+                    if let barcode = product.barcode {
+                        LabeledContent("Barcode", value: barcode)
+                    }
+                } header: {
+                    Text("Nutrition per serving")
+                } footer: {
+                    if let source = product.nutritionSource {
+                        Text(source == .entered ? "Entered by you." : "From \(source.displayName) — check against your package.")
+                    }
                 }
-            } header: {
-                Text("Nutrition per serving")
-            } footer: {
-                if let source = product.nutritionSource {
-                    Text(source == .entered ? "Entered by you." : "From \(source.displayName) — check against your package.")
+            } else if let barcode = product.barcode {
+                Section {
+                    LabeledContent("Barcode", value: barcode)
                 }
             }
 
@@ -157,7 +164,7 @@ struct ProductDetailView: View {
             }
 
             if !pastPackages.isEmpty {
-                Section("Past Packages") {
+                Section("History") {
                     ForEach(pastPackages) { package in
                         NavigationLink {
                             GroceryDetailView(item: package)
@@ -171,7 +178,7 @@ struct ProductDetailView: View {
             Section {
                 Button("Delete Product", role: .destructive) { isConfirmingDelete = true }
             } footer: {
-                Text("Packages you've bought stay in your kitchen and history.")
+                Text("Items you've bought stay in your kitchen and History.")
             }
         }
         .navigationTitle(product.name)
@@ -188,13 +195,19 @@ struct ProductDetailView: View {
             EditProductView(product: product)
         }
         .onDisappear {
-            if deleteWhenClosed { modelContext.delete(product) }
+            if deleteWhenClosed {
+                // Packages stay; their amounts are first pinned to g/ml so they still make sense.
+                product.pinServingPackagesToMeasuredUnits()
+                modelContext.delete(product)
+            }
         }
         .confirmationDialog("Delete \(product.name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 deleteWhenClosed = true
                 dismiss()
             }
+        } message: {
+            Text("Items you've bought stay in your kitchen and History with their amounts, but future uses of them won't have nutrition or serving conversions.")
         }
     }
 

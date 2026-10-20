@@ -102,6 +102,10 @@ struct ProductDraft {
     }
 
     func apply(to product: Product) {
+        // Changing the label serving must not change how much is in packages already bought.
+        if product.servingSize != servingSize || product.servingUnit != (servingSize == nil ? nil : servingUnit) {
+            product.pinServingPackagesToMeasuredUnits()
+        }
         product.name = trimmedName
         product.category = category
         product.photoData = photoData
@@ -130,6 +134,7 @@ struct ProductDraft {
 struct ProductFields: View {
     @Binding var draft: ProductDraft
     @State private var isShowingNutrition: Bool
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     init(draft: Binding<ProductDraft>) {
         _draft = draft
@@ -154,7 +159,7 @@ struct ProductFields: View {
         }
 
         Section {
-            DisclosureGroup("Serving & Nutrition", isExpanded: $isShowingNutrition) {
+            DisclosureGroup(mode.showsNutrition ? "Serving & Nutrition" : "Serving Size", isExpanded: $isShowingNutrition) {
                 HStack {
                     Text("Serving size")
                     Spacer()
@@ -172,13 +177,18 @@ struct ProductFields: View {
                     .fixedSize()
                 }
                 NumberField(title: "Servings per package", text: $draft.servingsPerPackageText)
-                NumberField(title: "Calories", text: $draft.caloriesText, suffix: "kcal")
-                NumberField(title: "Carbohydrates", text: $draft.carbsText, suffix: "g")
-                NumberField(title: "Protein", text: $draft.proteinText, suffix: "g")
-                NumberField(title: "Fat", text: $draft.fatText, suffix: "g")
+                // Hidden in Casual Mode, but still held in the draft and saved untouched.
+                if mode.showsNutrition {
+                    NumberField(title: "Calories", text: $draft.caloriesText, suffix: "kcal")
+                    NumberField(title: "Carbohydrates", text: $draft.carbsText, suffix: "g")
+                    NumberField(title: "Protein", text: $draft.proteinText, suffix: "g")
+                    NumberField(title: "Fat", text: $draft.fatText, suffix: "g")
+                }
             }
         } footer: {
-            if let source = draft.nutritionSource, source != .entered {
+            if !mode.showsNutrition {
+                Text("Optional. The serving size lets Pantry Ping convert between servings and grams.")
+            } else if let source = draft.nutritionSource, source != .entered {
                 Text("From \(source.displayName). Databases can be wrong or out of date — check the numbers against your package. Editing any number marks it as entered by you.")
             } else {
                 Text("All optional, per serving, from the label. The serving size lets Pantry Ping convert between servings and grams. Blanks show as “not entered”, never as zero.")

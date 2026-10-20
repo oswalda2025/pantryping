@@ -14,12 +14,24 @@ import UserNotifications
 /// `nonisolated` opts these plain value types out of the app target's default
 /// MainActor isolation, so they can be created and compared from any context.
 nonisolated struct ReminderItem: Equatable, Sendable {
+    /// Stable identity of the grocery or meal (e.g. "package.<uuid>"), so a delivered
+    /// reminder can later be matched to the item it was about.
+    let key: String
     let name: String
     /// The item's current use-by day (stored at 12:00 local time).
     let expirationDate: Date
     /// True when the date came from general guidance rather than the user, so the
     /// reminder says "suggested" instead of "expires".
     var isSuggested = false
+}
+
+/// One item mentioned in a reminder. `key` is the item's key plus the use-by day it was
+/// about ("package.<uuid>@2026-10-24"), so a reminder about an old date is recognized as stale.
+nonisolated struct ReminderEntry: Equatable, Sendable {
+    let key: String
+    let name: String
+    let daysLeft: Int
+    let isSuggested: Bool
 }
 
 /// One notification we intend to schedule.
@@ -29,6 +41,23 @@ nonisolated struct PlannedReminder: Equatable, Sendable {
     let fireDate: DateComponents
     let title: String
     let body: String
+    /// Who the reminder is about; saved in the notification so it can be cleaned up later.
+    var entries: [ReminderEntry] = []
+}
+
+/// A reminder already showing in Notification Center. `entries` is nil for reminders from
+/// versions that didn't record who they were about; those are left alone.
+nonisolated struct DeliveredReminder: Equatable, Sendable {
+    let identifier: String
+    let entries: [ReminderEntry]?
+}
+
+/// What to do with delivered reminders after the kitchen changed.
+nonisolated struct ReminderCleanup: Equatable, Sendable {
+    /// Every item in them is gone, used up, or has a new date: remove them.
+    var remove: [String] = []
+    /// Some items still apply: replace them, quietly, with just those items.
+    var replace: [PlannedReminder] = []
 }
 
 /// A caseless enum used as a namespace: it can't be instantiated, and its
@@ -89,16 +118,51 @@ enum ExpirationReminders {
             let entries = itemsByDayOffset[offset, default: []].sorted { lhs, rhs in
                 if lhs.daysLeft != rhs.daysLeft { return lhs.daysLeft < rhs.daysLeft }
                 return lhs.item.name < rhs.item.name
+            }.map { entry in
+                ReminderEntry(key: entryKey(for: entry.item, calendar: calendar), name: entry.item.name,
+                              daysLeft: entry.daysLeft, isSuggested: entry.item.isSuggested)
             }
             let (title, body) = message(for: entries)
             reminders.append(PlannedReminder(
                 identifier: identifier(for: fireDate),
                 fireDate: fireDate,
                 title: title,
-                body: body
+                body: body,
+                entries: entries
             ))
         }
         return reminders
+    }
+
+    // MARK: - Cleaning up delivered reminders (pure)
+
+    /// "package.<uuid>@2026-10-24": the item plus the use-by day a reminder was about.
+    nonisolated static func entryKey(for item: ReminderItem, calendar: Calendar) -> String {
+        let day = calendar.dateComponents([.year, .month, .day], from: item.expirationDate)
+        return item.key + "@" + String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
+    }
+
+    /// Decides which delivered reminders no longer fit the kitchen. `items` are the items that
+    /// still deserve reminders (in the kitchen, with a date): anything a reminder mentions that
+    /// isn't among them — used up, thrown away, deleted, or now with a different date — is stale.
+    /// Reminders about only stale items are removed; mixed ones are rewritten with the rest;
+    /// reminders that are still fully right (and ones from older versions) are left alone.
+    nonisolated static func cleanup(delivered: [DeliveredReminder], items: [ReminderItem], calendar: Calendar) -> ReminderCleanup {
+        let current = Set(items.map { entryKey(for: $0, calendar: calendar) })
+        var result = ReminderCleanup()
+        for reminder in delivered {
+            guard let entries = reminder.entries, !entries.isEmpty else { continue }
+            let stillValid = entries.filter { current.contains($0.key) }
+            if stillValid.count == entries.count { continue }
+            if stillValid.isEmpty {
+                result.remove.append(reminder.identifier)
+            } else {
+                let (title, body) = message(for: stillValid)
+                result.replace.append(PlannedReminder(identifier: reminder.identifier, fireDate: DateComponents(),
+                                                      title: title, body: body, entries: stillValid))
+            }
+        }
+        return result
     }
 
     // MARK: - Scheduling (system)
@@ -145,6 +209,8 @@ enum ExpirationReminders {
             .filter { $0.hasPrefix(identifierPrefix) }
         center.removePendingNotificationRequests(withIdentifiers: ours)
 
+        await cleanUpDelivered(for: items, enabled: enabled, center: center)
+
         guard enabled else { return }
         let status = await center.notificationSettings().authorizationStatus
         guard status == .authorized || status == .provisional || status == .ephemeral else { return }
@@ -154,12 +220,47 @@ enum ExpirationReminders {
             content.title = reminder.title
             content.body = reminder.body
             content.sound = .default
+            content.userInfo = [entriesKey: reminder.entries.map(\.userInfo)]
 
             // A DateComponents trigger with no time zone fires at that wall-clock time
             // wherever the user is, and stays at 9:00 across DST changes.
             let trigger = UNCalendarNotificationTrigger(dateMatching: reminder.fireDate, repeats: false)
             let request = UNNotificationRequest(identifier: reminder.identifier, content: content, trigger: trigger)
             // One failed add (rare) shouldn't stop the rest from being scheduled.
+            try? await center.add(request)
+        }
+    }
+
+    nonisolated static let entriesKey = "entries"
+    /// Marks a quiet replacement, so the app shows it in the list without a banner or sound.
+    nonisolated static let quietUpdateKey = "quietUpdate"
+
+    /// Removes delivered reminders about items that no longer need them, and rewrites mixed
+    /// ones. Only Pantry Ping's own reminders are looked at — never other apps'.
+    private static func cleanUpDelivered(for items: [ReminderItem], enabled: Bool, center: UNUserNotificationCenter) async {
+        let delivered = await center.deliveredNotifications()
+            .filter { $0.request.identifier.hasPrefix(identifierPrefix) }
+            .map { notification in
+                DeliveredReminder(identifier: notification.request.identifier,
+                                  entries: ReminderEntry.list(from: notification.request.content.userInfo))
+            }
+        guard !delivered.isEmpty else { return }
+        let cleanup = cleanup(delivered: delivered, items: items, calendar: .current)
+        // With reminders turned off, nothing new is posted: mixed reminders are just removed.
+        let replacements = enabled ? cleanup.replace : []
+        let toRemove = cleanup.remove + cleanup.replace.map(\.identifier)
+        guard !toRemove.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: toRemove)
+
+        for reminder in replacements {
+            let content = UNMutableNotificationContent()
+            content.title = reminder.title
+            content.body = reminder.body
+            // Passive: added to Notification Center without lighting the screen or a sound.
+            content.interruptionLevel = .passive
+            content.userInfo = [entriesKey: reminder.entries.map(\.userInfo), quietUpdateKey: true]
+            // No trigger means "deliver now", replacing the stale one in the list.
+            let request = UNNotificationRequest(identifier: reminder.identifier, content: content, trigger: nil)
             try? await center.add(request)
         }
     }
@@ -188,11 +289,11 @@ enum ExpirationReminders {
     }
 
     /// Wording talks about the date only; we never claim food is unsafe or spoiled.
-    private nonisolated static func message(for entries: [(item: ReminderItem, daysLeft: Int)]) -> (title: String, body: String) {
+    private nonisolated static func message(for entries: [ReminderEntry]) -> (title: String, body: String) {
         if entries.count == 1, let only = entries.first {
-            let name = only.item.name
+            let name = only.name
             let title: String
-            if only.item.isSuggested {
+            if only.isSuggested {
                 title = "\(name): suggested use-by \(dayPhrase(only.daysLeft))"
             } else {
                 switch only.daysLeft {
@@ -201,17 +302,17 @@ enum ExpirationReminders {
                 default: title = "\(name): \(only.daysLeft) days left"
                 }
             }
-            return (title, "Open Pantry Ping to use it, freeze it, or mark it used.")
+            return (title, "Open Pantry Ping to use it, freeze it, or mark it Used Up.")
         }
 
         var parts = entries.prefix(maxNamesInBody).map { entry -> String in
-            if entry.item.isSuggested {
-                return "\(entry.item.name) suggested use-by \(dayPhrase(entry.daysLeft))"
+            if entry.isSuggested {
+                return "\(entry.name) suggested use-by \(dayPhrase(entry.daysLeft))"
             }
             switch entry.daysLeft {
-            case 0: return "\(entry.item.name) expires today"
-            case 1: return "\(entry.item.name) expires tomorrow"
-            default: return "\(entry.item.name) in \(entry.daysLeft) days"
+            case 0: return "\(entry.name) expires today"
+            case 1: return "\(entry.name) expires tomorrow"
+            default: return "\(entry.name) in \(entry.daysLeft) days"
             }
         }
         let remaining = entries.count - maxNamesInBody
@@ -229,12 +330,31 @@ extension ExpirationReminders {
     static func items(from packages: [GroceryItem], meals: [PreparedMeal]) -> [ReminderItem] {
         let groceries = packages.compactMap { item -> ReminderItem? in
             guard item.status == .active, let date = item.expirationDate else { return nil }
-            return ReminderItem(name: item.displayName, expirationDate: date, isSuggested: item.expirationSource == .suggested)
+            return ReminderItem(key: "package.\(item.id.uuidString)", name: item.displayName, expirationDate: date,
+                                isSuggested: item.expirationSource == .suggested)
         }
         let prepared = meals.compactMap { meal -> ReminderItem? in
             guard meal.status == .active, let date = meal.expirationDate else { return nil }
-            return ReminderItem(name: meal.name, expirationDate: date, isSuggested: meal.expirationSource == .suggested)
+            return ReminderItem(key: "meal.\(meal.id.uuidString)", name: meal.name, expirationDate: date,
+                                isSuggested: meal.expirationSource == .suggested)
         }
         return groceries + prepared
+    }
+}
+
+// Saving entries inside a notification's `userInfo`, which only holds property-list values.
+extension ReminderEntry {
+    nonisolated var userInfo: [String: Any] {
+        ["key": key, "name": name, "daysLeft": daysLeft, "suggested": isSuggested]
+    }
+
+    /// nil when the notification has no entries (posted by an older version).
+    nonisolated static func list(from userInfo: [AnyHashable: Any]) -> [ReminderEntry]? {
+        guard let raw = userInfo[ExpirationReminders.entriesKey] as? [[String: Any]] else { return nil }
+        return raw.compactMap { dictionary in
+            guard let key = dictionary["key"] as? String, let name = dictionary["name"] as? String,
+                  let daysLeft = dictionary["daysLeft"] as? Int else { return nil }
+            return ReminderEntry(key: key, name: name, daysLeft: daysLeft, isSuggested: dictionary["suggested"] as? Bool ?? false)
+        }
     }
 }

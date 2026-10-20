@@ -70,6 +70,35 @@ extension Product {
         return servingBase
     }
 
+    // Packages counted in servings depend on this product's serving size: "5 servings" of a
+    // 62 g serving is 310 g. Before the serving size or unit changes (or the product is
+    // deleted), those packages are converted to the serving's own unit, with their uses, so
+    // the same box can't silently become 10 servings — or lose its conversions — later.
+    // Packages already stored in g, ml, or pieces don't depend on the serving and stay as they are.
+    func pinServingPackagesToMeasuredUnits(on date: Date = .now) {
+        guard let servingSize, let servingUnit, servingSize > 0, servingUnit.dimension != .serving else { return }
+        let base = servingUnit.baseUnit
+        let perServing = servingSize * servingUnit.factorToBase / base.factorToBase
+        func convert(_ milli: Int) -> Int { Quantity.milli(Quantity.value(milli) * perServing) }
+
+        for package in packages ?? [] where package.quantityUnit == .serving {
+            let before = package.startingText
+            package.startingAmountMilli = convert(package.startingAmountMilli)
+            package.remainingAmountMilli = min(convert(package.remainingAmountMilli), package.startingAmountMilli)
+            for entry in package.usageEntries ?? [] where entry.unit == .serving {
+                entry.amountMilli = convert(entry.amountMilli)
+                entry.unitRaw = base.rawValue
+                if let ingredient = entry.mealIngredient, ingredient.unit == .serving {
+                    ingredient.amountMilli = entry.amountMilli
+                    ingredient.unitRaw = base.rawValue
+                }
+            }
+            package.quantityUnit = base
+            package.addEvent(.note, date: date,
+                             detail: "\(before) recorded as \(Quantity.text(Quantity.value(package.startingAmountMilli), unit: base)), so later label changes don't alter it")
+        }
+    }
+
     // Buying again always creates a NEW package; older packages are never changed.
     // `throws` means this can fail (e.g. an amount with no known conversion) — callers use `try`.
     // A nil `purchaseDate` means the user didn't say when it was bought (e.g. after a scan):

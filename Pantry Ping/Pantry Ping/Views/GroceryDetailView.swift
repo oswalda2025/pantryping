@@ -7,15 +7,18 @@ import SwiftUI
 import SwiftData
 
 // Everything about one purchased package, plus the actions that change it:
-// Use Some, Finished, Threw Away, food-state changes, Buy Again, edit, and delete.
+// Use Some, Correct Amount, Used Up, Thrown Away, food-state changes, Buy Again, edit, and delete.
 struct GroceryDetailView: View {
     // SwiftData models are observable: when a property of `item` changes,
     // this view redraws automatically — no @State needed.
     let item: GroceryItem
+    // Called after Used Up or Thrown Away, so the Kitchen can offer an Undo banner.
+    var onResolved: ((ResolvedNotice) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(\.now) private var now
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     @State private var sheet: DetailSheet?
     @State private var isConfirmingDelete = false
@@ -24,10 +27,12 @@ struct GroceryDetailView: View {
     @State private var shoppingListMessage: String?
     // A use-up the user asked to undo, waiting for confirmation.
     @State private var usageToUndo: UsageEntry?
+    // Waiting for the "Did you eat the rest?" answer (Fitness Mode).
+    @State private var itemToFinish: GroceryItem?
 
     // Every sheet this screen can show. One enum means two sheets can't collide.
     private enum DetailSheet: Identifiable {
-        case editPackage, editProduct, useSome, buyAgain, updateDate
+        case editPackage, editProduct, useSome, correctAmount, buyAgain, updateDate
         case stateChange(FoodState)
 
         var id: String {
@@ -42,7 +47,7 @@ struct GroceryDetailView: View {
         // The item may have been deleted elsewhere (e.g. from another tab) while this
         // screen was still open. Reading a deleted SwiftData model can crash, so check first.
         if item.isDeleted || item.modelContext == nil {
-            ContentUnavailableView("Grocery deleted", systemImage: "trash")
+            ContentUnavailableView("Item deleted", systemImage: "trash")
         } else {
             details
         }
@@ -67,11 +72,11 @@ struct GroceryDetailView: View {
             historySection
 
             Section {
-                Button("Delete Grocery", role: .destructive) {
+                Button("Delete Item", role: .destructive) {
                     isConfirmingDelete = true
                 }
             } footer: {
-                Text("Deleting removes it completely. To keep your history, use Finished or Threw Away instead.")
+                Text("Deleting removes it completely. To keep your history, use Used Up or Thrown Away instead.")
             }
         }
         .navigationTitle(item.displayName)
@@ -82,10 +87,18 @@ struct GroceryDetailView: View {
         .sheet(item: $sheet) { sheet in
             sheetContent(sheet)
         }
+        .usedUpQuestion(for: $itemToFinish) { notice in
+            onResolved?(notice)
+            dismiss()
+        }
         .confirmationDialog("Delete \(item.displayName)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 deleteWhenClosed = true
                 dismiss()
+            }
+        } message: {
+            if (item.usageEntries ?? []).contains(where: { $0.mealIngredient != nil }) {
+                Text("Meals made with it keep their ingredient list, but those amounts can no longer be corrected.")
             }
         }
         .onDisappear {
@@ -106,6 +119,8 @@ struct GroceryDetailView: View {
             }
         case .useSome:
             UseSomeSheet(package: item)
+        case .correctAmount:
+            CorrectAmountSheet(item: item)
         case .buyAgain:
             NavigationStack {
                 if let product = item.product {
@@ -183,18 +198,27 @@ struct GroceryDetailView: View {
             Button("Use Some", systemImage: "minus.circle") {
                 sheet = .useSome
             }
-            Button("Finished", systemImage: "checkmark.circle") {
-                item.finish()
-                dismiss()
+            Button("Correct Amount", systemImage: "slider.horizontal.3") {
+                sheet = .correctAmount
+            }
+            Button("Used Up", systemImage: "checkmark.circle") {
+                if UsedUpFlow.asksAboutTheRest(item, mode: mode) {
+                    itemToFinish = item
+                } else {
+                    item.finish()
+                    onResolved?(ResolvedNotice(item: item))
+                    dismiss()
+                }
             }
             .tint(.green)
-            Button("Threw Away", systemImage: "trash") {
+            Button("Thrown Away", systemImage: "trash") {
                 item.throwAway()
+                onResolved?(ResolvedNotice(item: item))
                 dismiss()
             }
             .tint(.red)
         } footer: {
-            Text("Finished and thrown-away items leave your kitchen and stop reminders, but stay in History.")
+            Text("Use Some records food you ate or cooked with. Correct Amount fixes Pantry Ping's number without logging anything. Used-up and thrown-away items leave your kitchen and stop reminders, but stay in History.")
         }
     }
 
@@ -234,7 +258,7 @@ struct GroceryDetailView: View {
                 if let serving = product.servingDescription {
                     LabeledContent("Serving", value: serving)
                 }
-                if !product.nutrition.isEmpty {
+                if mode.showsNutrition && !product.nutrition.isEmpty {
                     LabeledContent("Calories", value: NutritionFormat.calories(product.calories))
                     LabeledContent("Carbohydrates", value: NutritionFormat.grams(product.carbs))
                     LabeledContent("Protein", value: NutritionFormat.grams(product.protein))
@@ -254,9 +278,9 @@ struct GroceryDetailView: View {
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text(item.product?.nutrition.isEmpty == false ? "Product · per serving" : "Product")
+            Text(mode.showsNutrition && item.product?.nutrition.isEmpty == false ? "Saved Product · per serving" : "Saved Product")
         } footer: {
-            if let source = item.product?.nutritionSource, source != .entered {
+            if mode.showsNutrition, let source = item.product?.nutritionSource, source != .entered {
                 Text("Nutrition from \(source.displayName) — check against your package.")
             }
         }
@@ -372,7 +396,8 @@ struct GroceryDetailView: View {
         }
         let uses = (item.usageEntries ?? []).map { entry in
             TimelineEntry(id: entry.persistentModelID, date: entry.date, systemImage: entry.reason.systemImage,
-                          title: "Used \(entry.amountText)", detail: entry.reason.displayName, usage: entry)
+                          title: "\(entry.reason.displayName): \(entry.isEstimate ? "about " : "")\(entry.amountText)",
+                          detail: entry.isEstimate ? "Estimate" : "", usage: entry)
         }
         return (events + uses).sorted { $0.date > $1.date }
     }

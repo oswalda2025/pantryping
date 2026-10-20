@@ -10,6 +10,7 @@ struct EatPortionSheet: View {
     let meal: PreparedMeal
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
     @State private var amountText: String
     @State private var unit: MeasureUnit
     @State private var date = Date.now
@@ -73,19 +74,23 @@ struct EatPortionSheet: View {
                     }
                 }
 
-                Section("Nutrition") {
-                    if let milli = validMilli, let summary = NutritionFormat.summary(meal.nutrition(forMilli: milli)) {
-                        Text(summary).foregroundStyle(.secondary)
-                    } else {
-                        Text(meal.batchNutrition.isEmpty ? "Nutrition not entered for this meal." : "Enter an amount to see nutrition.")
-                            .foregroundStyle(.secondary)
+                if mode.showsNutrition {
+                    Section("Nutrition") {
+                        if let milli = validMilli, let summary = NutritionFormat.summary(meal.nutrition(forMilli: milli)) {
+                            Text(summary).foregroundStyle(.secondary)
+                        } else {
+                            Text(meal.batchNutrition.isEmpty ? "Nutrition not entered for this meal." : "Enter an amount to see nutrition.")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 
                 Section {
                     DatePicker("When", selection: $date, in: ...Date.now)
                 } footer: {
-                    Text("Counts toward your food log.")
+                    if mode == .fitness {
+                        Text("Counts toward your food log.")
+                    }
                 }
 
                 if let errorMessage {

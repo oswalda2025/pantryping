@@ -485,3 +485,107 @@ struct ScanDateRuleTests {
         #expect(draft.problem == nil)
     }
 }
+
+@MainActor
+struct ModeAndEstimateTests {
+    let context: ModelContext
+
+    init() throws {
+        let container = try ModelContainer(for: Schema(versionedSchema: CurrentSchema.self),
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        context = ModelContext(container)
+    }
+
+    private func granola() throws -> GroceryItem {
+        let product = Product(name: "Granola")
+        product.servingSize = 62
+        product.servingUnit = .gram
+        product.nutrition = NutritionFacts(calories: 260, carbs: 44, protein: 10, fat: 7)
+        context.insert(product)
+        let box = try product.makePackage(amount: 5, unit: .serving, purchaseDate: .now, price: nil,
+                                          expirationDate: nil, storageLocation: .pantry)
+        context.insert(box)
+        return box
+    }
+
+    @Test func quickEstimatesAreSharesOfWhatsLeftNotOfThePackage() throws {
+        let box = try granola()                       // 310 g
+        try box.use(30_000, reason: .ate)             // 280 g left
+        #expect(box.milli(for: .half) == 140_000)
+        #expect(box.milli(for: .little) == 70_000)
+        #expect(box.milli(for: .most) == 210_000)
+        #expect(box.milli(for: .all) == 280_000)
+    }
+
+    @Test func anEstimatedUseIsFlaggedAndUsingAllFinishesIt() throws {
+        let box = try granola()
+        let half = try box.use(box.milli(for: .half), reason: .other, isEstimate: true)
+        #expect(half.isEstimate)
+        #expect(box.remainingAmountMilli == 155_000)
+        try box.use(box.milli(for: .all), reason: .other, isEstimate: true)
+        #expect(box.remainingAmountMilli == 0)
+        #expect(box.status == .used)
+        // A typed amount stays exact.
+        let other = try granola()
+        #expect(try !other.use(31_000, reason: .ate).isEstimate)
+    }
+
+    @Test func hiddenNutritionSurvivesEditingTheProduct() throws {
+        // Casual Mode hides the nutrition fields but the draft still carries them, so saving
+        // an edit (e.g. a new name) never wipes them.
+        let box = try granola()
+        let product = try #require(box.product)
+        var draft = ProductDraft(product: product)
+        draft.name = "Crunchy Granola"
+        draft.apply(to: product)
+        #expect(product.nutrition == NutritionFacts(calories: 260, carbs: 44, protein: 10, fat: 7))
+        #expect(product.servingSize == 62)
+    }
+
+    @Test func undoAfterUsedUpOrThrownAwayRestoresItCleanly() throws {
+        let box = try granola()
+        box.finish()
+        box.undoResolve(in: context)
+        try context.save()
+        #expect(box.status == .active && box.dateResolved == nil)
+        #expect((box.events ?? []).allSatisfy { $0.kindRaw != FoodEventKind.finished.rawValue })
+        box.throwAway()
+        box.undoResolve(in: context)
+        #expect(box.status == .active)
+        // Logging the rest as eaten is undone by undoing that entry instead.
+        let rest = try box.use(box.remainingAmountMilli, reason: .ate)
+        #expect(box.status == .used)
+        ResolvedNotice(item: box, loggedRest: rest).undo(in: context)
+        #expect(box.status == .active && box.remainingAmountMilli == 310_000)
+    }
+
+    @Test func changingTheServingSizeDoesntChangePackagesAlreadyBought() throws {
+        // Bought before any serving size was known: counted in servings.
+        let product = Product(name: "Cereal")
+        context.insert(product)
+        let box = try product.makePackage(amount: 5, unit: .serving, purchaseDate: .now, price: nil,
+                                          expirationDate: nil, storageLocation: .pantry)
+        context.insert(box)
+        #expect(box.quantityUnit == .serving)
+        // Adding the label serving later just adds conversions.
+        var draft = ProductDraft(product: product)
+        draft.servingSizeText = "62"
+        draft.servingUnit = .gram
+        draft.apply(to: product)
+        #expect(box.quantityUnit == .serving)
+        #expect(box.remainingText == "5 servings")
+        try box.use(1000, reason: .ate)                 // 1 serving = 62 g
+        // Changing it from 62 g to 31 g must not double what's in the box.
+        draft = ProductDraft(product: product)
+        draft.servingSizeText = "31"
+        draft.apply(to: product)
+        #expect(box.quantityUnit == .gram)
+        #expect(box.startingAmountMilli == 310_000)
+        #expect(box.remainingAmountMilli == 248_000)
+        // Its earlier use converts too, so undoing it still puts back exactly 62 g.
+        let entry = try #require(box.usageEntries?.first)
+        #expect(entry.unit == .gram && entry.amountMilli == 62_000)
+        entry.undo(in: context)
+        #expect(box.remainingAmountMilli == 310_000)
+    }
+}

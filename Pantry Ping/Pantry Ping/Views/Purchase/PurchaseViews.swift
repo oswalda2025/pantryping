@@ -292,6 +292,7 @@ struct BuyAgainView: View {
 // Photo, name, serving, and nutrition summary of a saved product.
 struct ProductSummaryRow: View {
     let product: Product
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     var body: some View {
         HStack(spacing: 12) {
@@ -312,7 +313,7 @@ struct ProductSummaryRow: View {
         if let serving = product.servingDescription {
             parts.append("Serving \(serving)")
         }
-        if let calories = product.calories {
+        if mode.showsNutrition, let calories = product.calories {
             parts.append("\(Quantity.number(calories, maxFractionDigits: 0)) kcal")
         }
         if parts.isEmpty {

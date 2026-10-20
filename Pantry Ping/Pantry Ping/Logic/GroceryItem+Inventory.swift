@@ -148,6 +148,18 @@ extension GroceryItem {
         addEvent(.restored, date: date)
     }
 
+    // Undoes a mis-tapped Used Up or Thrown Away right after it happened (the Undo banner):
+    // back to the kitchen as if it never left, without a "Moved back" line in its history.
+    func undoResolve(in context: ModelContext) {
+        guard status != .active, remainingAmountMilli > 0 else { return }
+        let kind: FoodEventKind = status == .used ? .finished : .discarded
+        if let last = (events ?? []).filter({ $0.kindRaw == kind.rawValue }).max(by: { $0.date < $1.date }) {
+            last.package = nil
+            context.delete(last)
+        }
+        status = .active
+    }
+
     // Permanently deletes this package. What was eaten stays in the Food Log; its other
     // use records (meal prep, other) belong only to this package, so they go with it.
     func delete(in context: ModelContext) {

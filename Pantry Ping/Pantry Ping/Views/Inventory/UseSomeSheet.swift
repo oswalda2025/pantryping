@@ -6,11 +6,16 @@
 import SwiftUI
 
 // Takes an amount out of a package: as servings or as a measured amount (g, oz, ...).
+// In Casual Mode the usual way is a quick estimate ("Half"), saved and labeled as an
+// estimate; an exact amount is still one tap away.
 // When the product has several open packages, the one expiring first is suggested,
 // but the user can pick any of them.
 struct UseSomeSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.now) private var now
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
+    @State private var estimate: QuickAmount?
+    @State private var entersExactAmount = false
 
     @State private var package: GroceryItem
     @State private var amountText = ""
@@ -38,8 +43,18 @@ struct UseSomeSheet: View {
         candidates.count > 1 ? candidates.first : nil
     }
 
+    // Casual Mode, choosing from the quick estimates rather than typing an amount.
+    private var usesEstimate: Bool {
+        mode == .casual && !entersExactAmount
+    }
+
     // The amount in the package's stored unit, or an error explaining the problem.
     private var parsedMilli: Result<Int, InventoryError> {
+        if usesEstimate {
+            guard let estimate else { return .failure(.invalidAmount) }
+            let milli = package.milli(for: estimate)
+            return milli > 0 ? .success(milli) : .failure(.invalidAmount)
+        }
         if usesEverything { return .success(package.remainingAmountMilli) }
         guard let value = NumberInput.double(amountText) else { return .failure(.invalidAmount) }
         do {
@@ -79,45 +94,53 @@ struct UseSomeSheet: View {
                     }
                 }
 
-                Section {
-                    HStack {
-                        TextField("Amount", text: $amountText)
-                            .keyboardType(.decimalPad)
-                            .accessibilityLabel("Amount")
-                        Picker("Unit", selection: $unit) {
-                            ForEach(package.converter.enterableUnits) { unit in
-                                Text(unit.label(for: 2)).tag(unit)
+                if mode == .casual {
+                    estimateSection
+                }
+
+                if !usesEstimate {
+                    Section {
+                        HStack {
+                            TextField("Amount", text: $amountText)
+                                .keyboardType(.decimalPad)
+                                .accessibilityLabel("Amount")
+                            Picker("Unit", selection: $unit) {
+                                ForEach(package.converter.enterableUnits) { unit in
+                                    Text(unit.label(for: 2)).tag(unit)
+                                }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                        }
+                        Button("Use All (\(package.remainingText))") {
+                            usesEverything = true
+                            amountText = NumberInput.text(package.remainingAmount)
+                            unit = package.quantityUnit
+                        }
+                    } header: {
+                        Text("Amount")
+                    } footer: {
+                        amountFooter
+                    }
+                }
+
+                if mode == .fitness {
+                    Section {
+                        Picker("Reason", selection: $reason) {
+                            ForEach(UsageReason.allCases) { reason in
+                                Label(reason.displayName, systemImage: reason.systemImage).tag(reason)
                             }
                         }
+                        .pickerStyle(.inline)
                         .labelsHidden()
-                        .fixedSize()
+                    } header: {
+                        Text("Reason")
+                    } footer: {
+                        Text(reason == .ate ? "Counts toward your food log." : "Doesn't count toward your food log.")
                     }
-                    Button("Use All (\(package.remainingText))") {
-                        usesEverything = true
-                        amountText = NumberInput.text(package.remainingAmount)
-                        unit = package.quantityUnit
-                    }
-                } header: {
-                    Text("Amount")
-                } footer: {
-                    amountFooter
                 }
 
-                Section {
-                    Picker("Reason", selection: $reason) {
-                        ForEach(UsageReason.allCases) { reason in
-                            Label(reason.displayName, systemImage: reason.systemImage).tag(reason)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                } header: {
-                    Text("Reason")
-                } footer: {
-                    Text(reason == .ate ? "Counts toward your food log." : "Doesn't count toward your food log.")
-                }
-
-                if reason == .ate {
+                if mode.showsNutrition && reason == .ate {
                     Section("Nutrition") {
                         Text(nutritionText)
                             .foregroundStyle(.secondary)
@@ -157,8 +180,49 @@ struct UseSomeSheet: View {
             }
             .onChange(of: package) { _, newPackage in
                 usesEverything = false
+                estimate = nil
                 if !newPackage.converter.enterableUnits.contains(unit) {
                     unit = newPackage.converter.enterableUnits.first ?? newPackage.quantityUnit
+                }
+            }
+        }
+    }
+
+    // A little · Half · Most · All of it — shares of what's left, each with its rough amount.
+    private var estimateSection: some View {
+        Section {
+            if usesEstimate {
+                ForEach(QuickAmount.allCases) { option in
+                    Button {
+                        estimate = option
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(option.title).foregroundStyle(.primary)
+                                if package.hasMeaningfulAmount {
+                                    Text("About \(package.amountText(milli: package.milli(for: option)))")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if estimate == option {
+                                Image(systemName: "checkmark").foregroundStyle(.tint)
+                            }
+                        }
+                    }
+                    .accessibilityAddTraits(estimate == option ? .isSelected : [])
+                }
+            }
+            Toggle("Enter an exact amount", isOn: $entersExactAmount.animation())
+        } header: {
+            Text("How Much Did You Use?")
+        } footer: {
+            if usesEstimate {
+                if let milli = validMilli {
+                    Text("Leaves about \(package.amountText(milli: package.remainingAmountMilli - milli)). Saved as an estimate — a share of what's left.")
+                } else {
+                    Text("\(package.remainingText) left. Choices are shares of what's left.")
                 }
             }
         }
@@ -212,7 +276,8 @@ struct UseSomeSheet: View {
         guard let milli = validMilli, !isSaving else { return }
         isSaving = true
         do {
-            try package.use(milli, reason: reason, on: date)
+            // Casual Mode doesn't keep a food log, so its uses never claim to be eaten.
+            try package.use(milli, reason: mode == .fitness ? reason : .other, isEstimate: usesEstimate, on: date)
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

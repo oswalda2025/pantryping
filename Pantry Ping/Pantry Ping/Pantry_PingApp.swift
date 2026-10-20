@@ -19,9 +19,13 @@ struct Pantry_PingApp: App {
         let arguments = ProcessInfo.processInfo.arguments
         // UI tests pass "-resetProfile" to see the first-launch welcome screens again.
         if arguments.contains("-resetProfile") {
-            for key in [ProfileKeys.hasCompletedOnboarding, ProfileKeys.name, ProfileKeys.householdType] {
+            for key in [ProfileKeys.hasCompletedOnboarding, ProfileKeys.name, ProfileKeys.householdType, AppMode.storageKey] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
+        }
+        // UI tests that switch modes in Settings start from the default mode.
+        if arguments.contains("-resetMode") {
+            UserDefaults.standard.removeObject(forKey: AppMode.storageKey)
         }
         modelContainer = DatabaseLoader.makeContainer(arguments: arguments)
         // Without a delegate, iOS hides a reminder that arrives while the app is open.
@@ -117,6 +121,10 @@ final class ForegroundNotifications: NSObject, UNUserNotificationCenterDelegate 
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        // A quiet replacement of a stale reminder only updates the list — no banner, no sound.
+        if notification.request.content.userInfo[ExpirationReminders.quietUpdateKey] as? Bool == true {
+            return [.list]
+        }
+        return [.banner, .list, .sound]
     }
 }

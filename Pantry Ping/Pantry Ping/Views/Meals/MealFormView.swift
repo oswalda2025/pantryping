@@ -6,11 +6,17 @@
 import SwiftUI
 import SwiftData
 
-// Records a meal-prep batch. Ingredients from the kitchen are taken out of their
-// packages when it's saved. A meal can also be entered by hand with no ingredients.
+// Records a meal-prep batch, or corrects a saved one. Ingredients from the kitchen are
+// taken out of their items when it's saved. A meal can also be entered by hand with no
+// ingredients. When correcting, only the difference in each amount moves (see
+// `MealPrep.correctMeal`).
 struct MealFormView: View {
+    // nil = recording a new meal prep; otherwise the saved meal being corrected.
+    var meal: PreparedMeal?
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     @State private var name = ""
     @State private var ingredients: [IngredientDraft] = []
@@ -29,9 +35,40 @@ struct MealFormView: View {
     @State private var fatText = ""
     @State private var notes = ""
     @State private var isAddingIngredient = false
+    @State private var ingredientToResize: IngredientDraft?
     @State private var errorMessage: String?
     // Blocks a second tap on Save from creating the meal (and deducting ingredients) twice.
     @State private var isSaving = false
+
+    // `@MainActor`: it reads the saved meal, which lives on the main actor.
+    @MainActor
+    init(meal: PreparedMeal? = nil) {
+        self.meal = meal
+        guard let meal else { return }
+        _name = State(initialValue: meal.name)
+        _ingredients = State(initialValue: (meal.ingredients ?? [])
+            .sorted { $0.name < $1.name }
+            .map(IngredientDraft.init(editing:)))
+        _portionsText = State(initialValue: NumberInput.text(meal.totalPortions))
+        _weightText = State(initialValue: NumberInput.text(meal.totalWeightGrams))
+        _preparedDate = State(initialValue: meal.preparedDate)
+        _storage = State(initialValue: meal.storageLocation)
+        _hasUseByDate = State(initialValue: meal.expirationDate != nil)
+        _useByDate = State(initialValue: meal.expirationDate ?? .now)
+        _source = State(initialValue: meal.expirationSource)
+        _notes = State(initialValue: meal.notes)
+        // Typed-in nutrition is shown as the whole-batch values it was saved as.
+        if meal.nutritionSource == .manual {
+            _entersNutritionManually = State(initialValue: true)
+            _manualPerPortion = State(initialValue: false)
+            _caloriesText = State(initialValue: NumberInput.text(meal.calories))
+            _carbsText = State(initialValue: NumberInput.text(meal.carbs))
+            _proteinText = State(initialValue: NumberInput.text(meal.protein))
+            _fatText = State(initialValue: NumberInput.text(meal.fat))
+        }
+    }
+
+    private var isEditing: Bool { meal != nil }
 
     private var portions: Double? { NumberInput.double(portionsText).flatMap { $0 > 0 ? $0 : nil } }
     private var weight: Double? { NumberInput.double(weightText).flatMap { $0 > 0 ? $0 : nil } }
@@ -39,7 +76,10 @@ struct MealFormView: View {
     // Nutrition added up from the ingredients chosen so far (a live preview).
     private var ingredientTotal: NutritionTotal {
         ingredients.reduce(into: NutritionTotal()) { total, draft in
-            if let package = draft.package, let milli = try? package.milli(for: draft.amount, unit: draft.unit) {
+            if let existing = draft.existing, existing.amountMilli > 0 {
+                // Saved ingredients keep the nutrition recorded for them, scaled to the new amount.
+                total.add(existing.nutrition.scaled(by: Double(Quantity.milli(draft.amount)) / Double(existing.amountMilli)))
+            } else if let package = draft.package, let milli = try? package.milli(for: draft.amount, unit: draft.unit) {
                 total.add(package.nutrition(forMilli: milli))
             } else {
                 total.add(.empty)
@@ -66,7 +106,11 @@ struct MealFormView: View {
                     Text("Enter the number of portions, the cooked weight, or both. With both, you can log eating by portion or by weight.")
                 }
 
-                nutritionSection
+                // Casual Mode hides it; a meal's saved nutrition is kept (and still
+                // recalculated from its ingredients) either way.
+                if mode.showsNutrition {
+                    nutritionSection
+                }
 
                 MealStorageFields(storage: $storage, preparedDate: preparedDate,
                                   hasUseByDate: $hasUseByDate, useByDate: $useByDate, source: $source,
@@ -75,7 +119,12 @@ struct MealFormView: View {
                                   })
 
                 Section {
-                    DatePicker("Prepared", selection: $preparedDate, in: ...Date.now, displayedComponents: .date)
+                    if isEditing {
+                        // Fixed once saved: the ingredients' uses are dated on this day.
+                        LabeledContent("Prepared", value: preparedDate.formatted(date: .abbreviated, time: .omitted))
+                    } else {
+                        DatePicker("Prepared", selection: $preparedDate, in: ...Date.now, displayedComponents: .date)
+                    }
                     TextField("Notes", text: $notes, axis: .vertical).lineLimit(1...4)
                 }
 
@@ -83,7 +132,7 @@ struct MealFormView: View {
                     Section { Text(errorMessage).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle("New Meal Prep")
+            .navigationTitle(isEditing ? "Edit Meal" : "New Meal Prep")
             .navigationBarTitleDisplayMode(.inline)
             .keyboardDoneButton()
             .toolbar {
@@ -96,29 +145,47 @@ struct MealFormView: View {
             .sheet(isPresented: $isAddingIngredient) {
                 IngredientPickerSheet { draft in ingredients.append(draft) }
             }
+            .sheet(item: $ingredientToResize) { draft in
+                IngredientAmountSheet(draft: draft) { newAmount in
+                    if let index = ingredients.firstIndex(where: { $0.id == draft.id }) {
+                        ingredients[index].amount = newAmount
+                    }
+                }
+            }
         }
     }
 
     private var ingredientsSection: some View {
         Section {
             ForEach(ingredients) { draft in
-                LabeledContent {
-                    Text(Quantity.text(draft.amount, unit: draft.unit))
+                let isLocked = draft.existing?.isLockedForCorrection == true
+                Button {
+                    ingredientToResize = draft
                 } label: {
-                    VStack(alignment: .leading) {
-                        Text(draft.package?.displayName ?? draft.name)
-                        Text(draft.package == nil ? "Not tracked" : "From your kitchen")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    LabeledContent {
+                        Text(Quantity.text(draft.amount, unit: draft.unit))
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(draft.package?.displayName ?? draft.name)
+                            Text(isLocked ? "From your kitchen · can't be changed here"
+                                 : draft.package == nil && draft.existing?.fromInventory != true ? "Not tracked" : "From your kitchen")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
+                .tint(.primary)
+                .disabled(isLocked)
+                .accessibilityHint(isLocked ? "" : "Change the amount")
             }
             .onDelete { ingredients.remove(atOffsets: $0) }
             Button("Add Ingredient", systemImage: "plus.circle") { isAddingIngredient = true }
         } header: {
             Text("Ingredients")
         } footer: {
-            Text("Optional. Ingredients from your kitchen are taken out of their packages when you save.")
+            Text(isEditing
+                 ? "Fixing a mistake? Tap an ingredient to change its amount. Only the difference goes back to, or comes out of, your kitchen. Removing an ingredient puts its amount back."
+                 : "Optional. Ingredients from your kitchen are taken out of their items when you save. Tap one to change its amount.")
         }
     }
 
@@ -184,6 +251,22 @@ struct MealFormView: View {
         }
         isSaving = true
         do {
+            if let meal {
+                try MealPrep.correctMeal(
+                    meal,
+                    name: trimmed,
+                    ingredients: ingredients,
+                    yield: .init(portions: portions, cookedWeightGrams: weight),
+                    manualBatchNutrition: entersNutritionManually ? manual : nil,
+                    storageLocation: storage,
+                    expirationDate: hasUseByDate ? useByDate : nil,
+                    expirationSource: source,
+                    notes: notes,
+                    in: modelContext
+                )
+                dismiss()
+                return
+            }
             _ = try MealPrep.makeMeal(
                 name: trimmed,
                 ingredients: ingredients,
@@ -351,5 +434,70 @@ struct IngredientPickerSheet: View {
                 if !isKitchen { selected = nil }
             }
         }
+    }
+}
+
+// Changes one ingredient's amount in the meal form. The unit stays the one it was entered
+// in, so a saved ingredient's correction is always compared like with like.
+struct IngredientAmountSheet: View {
+    let draft: IngredientDraft
+    let onSave: (Double) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var amountText: String
+
+    init(draft: IngredientDraft, onSave: @escaping (Double) -> Void) {
+        self.draft = draft
+        self.onSave = onSave
+        _amountText = State(initialValue: NumberInput.text(draft.amount))
+    }
+
+    private var amount: Double? {
+        NumberInput.double(amountText).flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+    }
+
+    // Most this ingredient can be: what's left in its item, plus what this meal already took.
+    private var limitText: String? {
+        guard let package = draft.package else { return nil }
+        let alreadyInMeal = draft.existing?.usageEntry?.amountMilli ?? 0
+        return package.amountText(milli: package.remainingAmountMilli + alreadyInMeal)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        TextField("Amount", text: $amountText)
+                            .keyboardType(.decimalPad)
+                            .accessibilityLabel("Amount")
+                        Text(draft.unit.label(for: 2))
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text(draft.package?.displayName ?? draft.name)
+                } footer: {
+                    if !amountText.isEmpty && amount == nil {
+                        Text("Enter an amount greater than zero.").foregroundStyle(.red)
+                    } else if let limitText {
+                        Text("Up to \(limitText) — what's left in your kitchen plus what this meal already used.")
+                    }
+                }
+            }
+            .navigationTitle("Ingredient Amount")
+            .navigationBarTitleDisplayMode(.inline)
+            .keyboardDoneButton()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        if let amount { onSave(amount) }
+                        dismiss()
+                    }
+                    .disabled(amount == nil)
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }

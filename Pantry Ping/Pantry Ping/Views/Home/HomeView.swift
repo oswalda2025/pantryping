@@ -16,6 +16,7 @@ struct HomeView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.now) private var now
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     // nil means "All locations".
     @State private var locationFilter: StorageLocation?
@@ -26,6 +27,10 @@ struct HomeView: View {
     // Setting one of these to an item presents a sheet for it.
     @State private var itemToRedate: GroceryItem?
     @State private var itemToUse: GroceryItem?
+    // Waiting for the "Did you eat the rest?" answer (Fitness Mode).
+    @State private var itemToFinish: GroceryItem?
+    // What just left the kitchen, for the Undo banner.
+    @State private var undoNotice: ResolvedNotice?
 
     var body: some View {
         // NavigationStack enables pushing to a detail screen and shows the title bar.
@@ -54,13 +59,13 @@ struct HomeView: View {
                                     itemToUse = item
                                 }
                                 .tint(.blue)
-                                Button("Finished", systemImage: "checkmark") {
+                                Button("Used Up", systemImage: "checkmark") {
                                     resolve(item, as: .used)
                                 }
                                 .tint(.green)
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button("Threw Away", systemImage: "trash") {
+                                Button("Thrown Away", systemImage: "trash") {
                                     resolve(item, as: .discarded)
                                 }
                                 .tint(.red)
@@ -77,24 +82,29 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Pantry Ping")
-            .searchable(text: $searchText, prompt: "Search groceries")
+            .searchable(text: $searchText, prompt: "Search your kitchen")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Menu("More", systemImage: "ellipsis.circle") {
-                        Button("Saved Products", systemImage: "square.grid.2x2") { isShowingProducts = true }
-                        Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
-                    }
+                    Button("Saved Products", systemImage: "square.grid.2x2") { isShowingProducts = true }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Add Grocery", systemImage: "plus") {
+                // Settings is one obvious tap away, next to Add.
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
+                    Button("Add Item", systemImage: "plus") {
                         isShowingAddForm = true
                     }
                 }
             }
             // Tells the NavigationStack which screen to show for a tapped GroceryItem.
             .navigationDestination(for: GroceryItem.self) { item in
-                GroceryDetailView(item: item)
+                GroceryDetailView(item: item) { notice in
+                    withAnimation { undoNotice = notice }
+                }
             }
+            .usedUpQuestion(for: $itemToFinish) { notice in
+                withAnimation { undoNotice = notice }
+            }
+            .undoBanner($undoNotice)
             .sheet(isPresented: $isShowingAddForm) {
                 AddGroceryView()
             }
@@ -165,9 +175,9 @@ struct HomeView: View {
             } description: {
                 Text("Add what you bought and Pantry Ping will tell you what to use first.")
             } actions: {
-                Button("Add Grocery") { isShowingAddForm = true }
+                Button("Add Item") { isShowingAddForm = true }
                     .buttonStyle(.borderedProminent)
-                Button("Try Sample Groceries") {
+                Button("Try Sample Items") {
                     SampleData.insertSampleGroceries(into: modelContext, now: now)
                 }
             }
@@ -187,12 +197,17 @@ struct HomeView: View {
     // MARK: - Actions
 
     private func resolve(_ item: GroceryItem, as status: ItemStatus) {
+        if status == .used && UsedUpFlow.asksAboutTheRest(item, mode: mode) {
+            itemToFinish = item
+            return
+        }
         withAnimation {
             if status == .used {
                 item.finish()
             } else {
                 item.throwAway()
             }
+            undoNotice = ResolvedNotice(item: item)
         }
     }
 }
