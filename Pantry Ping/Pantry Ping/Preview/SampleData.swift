@@ -15,7 +15,7 @@ enum SampleData {
     static let previewContainer: ModelContainer = {
         do {
             let container = try ModelContainer(
-                for: Schema(versionedSchema: SchemaV3.self),
+                for: Schema(versionedSchema: CurrentSchema.self),
                 configurations: ModelConfiguration(isStoredInMemoryOnly: true)
             )
             insertSampleGroceries(into: container.mainContext)

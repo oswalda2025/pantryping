@@ -48,6 +48,18 @@ extension GroceryItem {
         product?.name ?? name
     }
 
+    // The purchase date, or nil when it was never given. Screens show this, never
+    // `purchaseDate` directly, so a placeholder date is never presented as a fact.
+    var knownPurchaseDate: Date? {
+        purchaseDateKnown ? purchaseDate : nil
+    }
+
+    // Tells apart several packages of the same thing: "Bought Sep 3" or "Added Sep 3".
+    var purchaseLabel: String {
+        let day = (knownPurchaseDate ?? dateAdded).formatted(.dateTime.day().month(.abbreviated))
+        return purchaseDateKnown ? "Bought \(day)" : "Added \(day)"
+    }
+
     // Adds a dated line to this package's history.
     func addEvent(_ kind: FoodEventKind, date: Date = .now, detail: String = "") {
         let event = FoodEvent(kind: kind, date: date, detail: detail)

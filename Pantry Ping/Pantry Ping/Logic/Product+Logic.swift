@@ -72,10 +72,12 @@ extension Product {
 
     // Buying again always creates a NEW package; older packages are never changed.
     // `throws` means this can fail (e.g. an amount with no known conversion) — callers use `try`.
+    // A nil `purchaseDate` means the user didn't say when it was bought (e.g. after a scan):
+    // the package records that it's unknown instead of inventing a date.
     func makePackage(
         amount: Double,
         unit: MeasureUnit,
-        purchaseDate: Date,
+        purchaseDate: Date?,
         price: Decimal?,
         expirationDate: Date?,
         expirationSource: ExpirationSource = .entered,
@@ -94,17 +96,24 @@ extension Product {
             name: name,
             category: category,
             storageLocation: storageLocation,
-            purchaseDate: purchaseDate,
+            // Unknown: the stored day is only a placeholder for sorting (see `knownPurchaseDate`).
+            purchaseDate: purchaseDate ?? .now,
             expirationDate: expirationDate,
             notes: notes
         )
         package.product = self
+        package.purchaseDateKnown = purchaseDate != nil
         package.quantityUnit = baseUnit
         package.startingAmountMilli = milli
         package.remainingAmountMilli = milli
         package.price = price
         package.expirationSource = expirationDate == nil ? .entered : expirationSource
-        package.addEvent(.purchased, date: package.purchaseDate, detail: Quantity.text(baseAmount, unit: baseUnit))
+        let size = Quantity.text(baseAmount, unit: baseUnit)
+        if purchaseDate != nil {
+            package.addEvent(.purchased, date: package.purchaseDate, detail: size)
+        } else {
+            package.addEvent(.added, date: .now, detail: "\(size) · purchase date not entered")
+        }
         return package
     }
 }

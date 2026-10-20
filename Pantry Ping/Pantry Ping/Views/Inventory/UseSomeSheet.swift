@@ -195,7 +195,7 @@ struct UseSomeSheet: View {
     private func packageLabel(_ candidate: GroceryItem) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text("Bought \(candidate.purchaseDate.formatted(date: .abbreviated, time: .omitted))")
+                Text(candidate.purchaseLabel)
                 if candidate == suggestedPackage {
                     Text("Expires first")
                         .font(.caption.weight(.semibold))

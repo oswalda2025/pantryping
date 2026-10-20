@@ -100,7 +100,7 @@ struct FoodLookupTests {
     }
 
     @Test func savedProductKeepsItsBarcodeAndSource() throws {
-        let container = try ModelContainer(for: Schema(versionedSchema: SchemaV3.self),
+        let container = try ModelContainer(for: Schema(versionedSchema: CurrentSchema.self),
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = ModelContext(container)
         let lookup = try #require(try FoodLookup.parseUSDA(data(Self.usdaCheerios), barcode: "016000275287"))

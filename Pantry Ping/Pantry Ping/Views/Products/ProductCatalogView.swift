@@ -200,7 +200,7 @@ struct ProductDetailView: View {
 
     private func packageRow(_ package: GroceryItem) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Bought \(package.purchaseDate.formatted(date: .abbreviated, time: .omitted))")
+            Text(package.purchaseLabel)
             Text(package.status == .active
                  ? "\(package.remainingText) left · \(package.freshnessText(now: now))"
                  : package.status.displayName)

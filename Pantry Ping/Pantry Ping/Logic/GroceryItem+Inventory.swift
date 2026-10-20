@@ -14,6 +14,11 @@ enum InventoryError: LocalizedError, Equatable {
     case noConversion(from: MeasureUnit)
     case notActive
     case missingYield
+    case negativeAmount
+    case moreThanPackageSize(size: String)
+    case missingName
+    // A meal correction that can't be applied, with the reason to show.
+    case cantCorrect(String)
 
     var errorDescription: String? {
         switch self {
@@ -27,6 +32,14 @@ enum InventoryError: LocalizedError, Equatable {
             "This item is no longer in your kitchen."
         case .missingYield:
             "Enter the number of portions or the cooked weight."
+        case .negativeAmount:
+            "Amounts can't be negative."
+        case .moreThanPackageSize(let size):
+            "That's more than the package size (\(size)). Change the package size too."
+        case .missingName:
+            "Enter a name."
+        case .cantCorrect(let reason):
+            reason
         }
     }
 }
@@ -79,8 +92,9 @@ extension GroceryItem {
 
     // Takes an amount out of this package and records why. It refuses to take more than
     // what's left, so inventory can never go negative. Emptying the package finishes it.
+    // `isEstimate` marks a quick estimate ("Half") rather than a measured amount.
     @discardableResult
-    func use(_ milli: Int, reason: UsageReason, on date: Date = .now) throws -> UsageEntry {
+    func use(_ milli: Int, reason: UsageReason, isEstimate: Bool = false, on date: Date = .now) throws -> UsageEntry {
         guard status == .active else { throw InventoryError.notActive }
         guard milli > 0 else { throw InventoryError.invalidAmount }
         guard milli <= remainingAmountMilli else {
@@ -88,6 +102,18 @@ extension GroceryItem {
         }
         remainingAmountMilli -= milli
 
+        let entry = makeUsageEntry(milli, reason: reason, on: date)
+        entry.isEstimate = isEstimate
+
+        if remainingAmountMilli == 0 {
+            finish(on: date, detail: "All used up")
+        }
+        return entry
+    }
+
+    // The record of taking `milli` out of this package. It doesn't change the amount left;
+    // callers do that, so a meal correction can apply one net change per package.
+    func makeUsageEntry(_ milli: Int, reason: UsageReason, on date: Date) -> UsageEntry {
         let entry = UsageEntry(
             date: date,
             reason: reason,
@@ -97,10 +123,6 @@ extension GroceryItem {
             nutrition: nutrition(forMilli: milli)
         )
         entry.package = self
-
-        if remainingAmountMilli == 0 {
-            finish(on: date, detail: "All used up")
-        }
         return entry
     }
 
@@ -135,6 +157,49 @@ extension GroceryItem {
         context.delete(self)
     }
 
+    // MARK: - Correcting the amount
+
+    // Converts a corrected amount (e.g. "347 g" after weighing) into milli-units. Unlike
+    // `milli(for:unit:)`, zero is allowed — it means nothing is left.
+    func correctionMilli(for value: Double, unit: MeasureUnit) throws -> Int {
+        guard value.isFinite, value < Quantity.maximumValue else { throw InventoryError.invalidAmount }
+        guard value >= 0 else { throw InventoryError.negativeAmount }
+        guard let base = converter.toBase(value, from: unit) else {
+            throw InventoryError.noConversion(from: unit)
+        }
+        return Quantity.milli(base)
+    }
+
+    // Fixes Pantry Ping's numbers when they don't match reality, e.g. the scale says 347 g
+    // but the app says 500 g. This is NOT a use: nothing is logged as eaten, and the history
+    // records it as a correction ("Amount left: 500 g → 347 g").
+    // `packageSizeMilli` is nil to keep the package size as it is.
+    func correctAmount(remainingMilli newRemaining: Int, packageSizeMilli newSize: Int? = nil, on date: Date = .now) throws {
+        guard status == .active else { throw InventoryError.notActive }
+        guard newRemaining >= 0 else { throw InventoryError.negativeAmount }
+        if let newSize, newSize <= 0 { throw InventoryError.invalidAmount }
+        let size = newSize ?? startingAmountMilli
+        guard newRemaining <= size else {
+            throw InventoryError.moreThanPackageSize(size: amountText(milli: size))
+        }
+
+        var changes: [String] = []
+        if newRemaining != remainingAmountMilli {
+            changes.append("Amount left: \(remainingText) → \(amountText(milli: newRemaining))")
+        }
+        if size != startingAmountMilli {
+            changes.append("Package size: \(startingText) → \(amountText(milli: size))")
+        }
+        guard !changes.isEmpty else { return }
+
+        startingAmountMilli = size
+        remainingAmountMilli = newRemaining
+        addEvent(.corrected, date: date, detail: changes.joined(separator: " · "))
+        if newRemaining == 0 {
+            finish(on: date, detail: "Corrected to nothing left")
+        }
+    }
+
     // Moves the package somewhere else and records it, e.g. from the edit form.
     func move(to location: StorageLocation, on date: Date = .now) {
         guard location != storageLocation else { return }
@@ -148,7 +213,13 @@ extension UsageEntry {
     var unit: MeasureUnit { MeasureUnit(rawValue: unitRaw) ?? .serving }
 
     var nutrition: NutritionFacts {
-        NutritionFacts(calories: calories, carbs: carbs, protein: protein, fat: fat)
+        get { NutritionFacts(calories: calories, carbs: carbs, protein: protein, fat: fat) }
+        set {
+            calories = newValue.calories
+            carbs = newValue.carbs
+            protein = newValue.protein
+            fat = newValue.fat
+        }
     }
 
     // "31 g · 0.5 servings", using the source's conversions when it still exists.
@@ -180,6 +251,9 @@ extension UsageEntry {
                 meal.status = .active
             }
         }
+        // Unlinked first so lists showing the package's or meal's uses drop it immediately.
+        package = nil
+        preparedMeal = nil
         context.delete(self)
     }
 }

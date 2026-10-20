@@ -47,7 +47,7 @@ enum DatabaseLoader {
     private(set) static var failedStoreURL: URL?
 
     static func makeContainer(arguments: [String]) -> ModelContainer {
-        let schema = Schema(versionedSchema: SchemaV3.self)
+        let schema = Schema(versionedSchema: CurrentSchema.self)
         let configuration: ModelConfiguration
         if arguments.contains("-uiTesting") {
             // Automated UI tests start from an empty, throwaway in-memory database.

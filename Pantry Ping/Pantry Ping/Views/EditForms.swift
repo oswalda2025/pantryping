@@ -15,18 +15,22 @@ struct EditPackageView: View {
 
     @State private var location: StorageLocation
     @State private var priceText: String
+    // Starts off only for packages whose purchase date was never entered.
+    @State private var hasPurchaseDate: Bool
     @State private var purchaseDate: Date
     @State private var hasUseByDate: Bool
     @State private var useByDate: Date
     @State private var notes: String
     @State private var errorMessage: String?
+    @ScaledMetric(relativeTo: .body) private var priceWidth = 90
 
     // `_name = State(initialValue:)` sets a @State property's starting value from the item.
     init(item: GroceryItem) {
         self.item = item
         _location = State(initialValue: item.storageLocation)
         _priceText = State(initialValue: NumberInput.text(item.price))
-        _purchaseDate = State(initialValue: item.purchaseDate)
+        _hasPurchaseDate = State(initialValue: item.purchaseDateKnown)
+        _purchaseDate = State(initialValue: item.knownPurchaseDate ?? .now)
         _hasUseByDate = State(initialValue: item.expirationDate != nil)
         _useByDate = State(initialValue: item.expirationDate ?? .now)
         _notes = State(initialValue: item.notes)
@@ -53,7 +57,8 @@ struct EditPackageView: View {
                 } header: {
                     Text("Use By")
                 } footer: {
-                    if hasUseByDate && Calendar.current.startOfDay(for: useByDate) < Calendar.current.startOfDay(for: purchaseDate) {
+                    if hasUseByDate && hasPurchaseDate
+                        && Calendar.current.startOfDay(for: useByDate) < Calendar.current.startOfDay(for: purchaseDate) {
                         Text("The use-by date is before the purchase date — double-check it.")
                             .foregroundStyle(.orange)
                     } else if item.expirationSource == .suggested {
@@ -69,10 +74,15 @@ struct EditPackageView: View {
                         TextField("Optional", text: $priceText)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: 90)
+                            .frame(maxWidth: priceWidth)
                             .accessibilityLabel("Price")
                     }
-                    DatePicker("Purchased", selection: $purchaseDate, in: ...Date.now, displayedComponents: .date)
+                    if !item.purchaseDateKnown {
+                        Toggle("Purchase date", isOn: $hasPurchaseDate.animation())
+                    }
+                    if hasPurchaseDate {
+                        DatePicker("Purchased", selection: $purchaseDate, in: ...Date.now, displayedComponents: .date)
+                    }
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(1...4)
                 }
@@ -102,7 +112,11 @@ struct EditPackageView: View {
         }
         item.move(to: location)
         item.price = NumberInput.decimal(priceText)
-        item.purchaseDate = CalendarDay.noon(purchaseDate)
+        // An unknown purchase date stays unknown until the user actually enters one.
+        if hasPurchaseDate {
+            item.purchaseDate = CalendarDay.noon(purchaseDate)
+            item.purchaseDateKnown = true
+        }
         item.notes = notes
         // Only touch the date when it actually changed, so an unchanged date keeps its
         // source (e.g. "suggested") and the original package date isn't overwritten.

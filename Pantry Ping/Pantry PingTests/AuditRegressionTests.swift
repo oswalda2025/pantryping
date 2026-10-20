@@ -14,7 +14,7 @@ struct AuditRegressionTests {
     let context: ModelContext
 
     init() throws {
-        let container = try ModelContainer(for: Schema(versionedSchema: SchemaV3.self),
+        let container = try ModelContainer(for: Schema(versionedSchema: CurrentSchema.self),
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         context = ModelContext(container)
     }

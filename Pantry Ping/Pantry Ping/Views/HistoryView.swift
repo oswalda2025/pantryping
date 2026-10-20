@@ -69,14 +69,33 @@ struct HistoryView: View {
 
     // MARK: - Purchases
 
-    // Packages grouped by the day they were bought, newest day first.
+    // Packages grouped by the day they were bought, newest day first. Packages whose
+    // purchase date was never entered get their own group instead of a made-up day.
     private var purchaseDays: [(day: Date, packages: [GroceryItem])] {
-        let groups = Dictionary(grouping: allPackages) { Calendar.current.startOfDay(for: $0.purchaseDate) }
+        let known = allPackages.filter(\.purchaseDateKnown)
+        let groups = Dictionary(grouping: known) { Calendar.current.startOfDay(for: $0.purchaseDate) }
         return groups.keys.sorted(by: >).map { day in (day, groups[day] ?? []) }
+    }
+
+    private var undatedPurchases: [GroceryItem] {
+        allPackages.filter { !$0.purchaseDateKnown }
     }
 
     @ViewBuilder
     private var purchaseSections: some View {
+        if !undatedPurchases.isEmpty {
+            Section {
+                ForEach(undatedPurchases) { package in
+                    NavigationLink(value: package) {
+                        PurchaseRow(package: package)
+                    }
+                }
+            } header: {
+                Text("Purchase Date Not Entered")
+            } footer: {
+                Text(costSummary(undatedPurchases))
+            }
+        }
         ForEach(purchaseDays, id: \.day) { group in
             Section {
                 ForEach(group.packages) { package in

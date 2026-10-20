@@ -58,9 +58,21 @@ class PantryPingUITestCase: XCTestCase {
             if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { break }
         }
         field.typeText(text)
+        dismissKeyboard()
+    }
+
+    // Taps the keyboard's "Done" button if it's showing. While the keyboard is still
+    // animating, the button can exist with no usable frame, and asking whether it's hittable
+    // then fails the test outright — so wait for a real frame first.
+    func dismissKeyboard() {
         let done = app.toolbars.buttons["Done"]
-        if done.exists && done.isHittable {
-            done.tap()
+        guard done.waitForExistence(timeout: 1) else { return }
+        for _ in 0..<10 where done.exists {
+            if !done.frame.isEmpty && done.isHittable {
+                done.tap()
+                return
+            }
+            usleep(200_000)
         }
     }
 

@@ -52,8 +52,8 @@ struct NewGroceryView: View {
         _product = State(initialValue: productDraft)
 
         // Use the package size printed on the box when it's in the same kind of unit
-        // as the serving (e.g. 510 g of 39 g servings).
-        var packageDraft = PackageDraft(product: nil)
+        // as the serving (e.g. 510 g of 39 g servings). After a scan, no date is assumed.
+        var packageDraft = PackageDraft(product: nil, afterScan: lookup != nil || barcode != nil)
         if let lookup, let amount = lookup.packageAmount, let unit = lookup.packageUnit,
            unit.dimension == lookup.servingUnit.dimension {
             packageDraft.amountText = NumberInput.text(amount)
@@ -68,6 +68,10 @@ struct NewGroceryView: View {
     private var units: [MeasureUnit] {
         PackageUnits.options(servingSize: product.servingSize, servingUnit: product.servingUnit)
     }
+
+    // After a scan the dates come first: they're required, and the pre-filled nutrition
+    // would otherwise push them off the screen.
+    private var isScanned: Bool { package.requiresADate }
 
     // An already-saved product with the same name, so we can offer "Buy again" instead.
     private var existingMatch: Product? {
@@ -96,15 +100,18 @@ struct NewGroceryView: View {
             if let match = existingMatch {
                 Section {
                     NavigationLink {
-                        BuyAgainView(product: match, barcode: barcode, onSaved: onSaved)
+                        BuyAgainView(product: match, barcode: barcode, afterScan: isScanned, onSaved: onSaved)
                     } label: {
                         Label("“\(match.name)” is already saved — buy it again instead", systemImage: "arrow.clockwise")
                     }
                 }
             }
 
+            if isScanned {
+                PackageDateFields(draft: $package)
+            }
             ProductFields(draft: $product)
-            PackageFields(draft: $package, units: units)
+            PackageFields(draft: $package, units: units, showsDates: !isScanned)
 
             if let errorMessage {
                 Section {
@@ -112,7 +119,7 @@ struct NewGroceryView: View {
                 }
             }
         }
-        .navigationTitle("New Product")
+        .navigationTitle("New Item")
         .navigationBarTitleDisplayMode(.inline)
         .keyboardDoneButton()
         .toolbar {
@@ -123,7 +130,7 @@ struct NewGroceryView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save", action: save)
-                    .disabled(product.trimmedName.isEmpty || isSaving)
+                    .disabled(product.trimmedName.isEmpty || package.isMissingADate || isSaving)
             }
         }
         // When "servings per package" is typed and the package size hasn't been edited by
@@ -169,7 +176,7 @@ struct NewGroceryView: View {
             let newPackage = try newProduct.makePackage(
                 amount: package.amount ?? 1,
                 unit: package.unit,
-                purchaseDate: package.purchaseDate,
+                purchaseDate: package.confirmedPurchaseDate,
                 price: package.price,
                 expirationDate: package.expirationDate,
                 storageLocation: package.storageLocation,
@@ -204,13 +211,14 @@ struct BuyAgainView: View {
     // Blocks a second tap on Save from adding the package twice.
     @State private var isSaving = false
 
-    init(product: Product, showsCancel: Bool = false, barcode: String? = nil,
+    // `afterScan`: reached by scanning, so no date is assumed (one must be entered).
+    init(product: Product, showsCancel: Bool = false, barcode: String? = nil, afterScan: Bool = false,
          onSaved: @escaping (GroceryItem) -> Void) {
         self.product = product
         self.showsCancel = showsCancel
         self.barcode = barcode
         self.onSaved = onSaved
-        _package = State(initialValue: PackageDraft(product: product))
+        _package = State(initialValue: PackageDraft(product: product, afterScan: afterScan))
     }
 
     var body: some View {
@@ -221,9 +229,13 @@ struct BuyAgainView: View {
                 Text("Reusing this product's saved details. Edit the product to change them.")
             }
 
+            if package.requiresADate {
+                PackageDateFields(draft: $package)
+            }
             PackageFields(
                 draft: $package,
-                units: PackageUnits.options(servingSize: product.servingSize, servingUnit: product.servingUnit)
+                units: PackageUnits.options(servingSize: product.servingSize, servingUnit: product.servingUnit),
+                showsDates: !package.requiresADate
             )
 
             if let errorMessage {
@@ -243,7 +255,7 @@ struct BuyAgainView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save", action: save)
-                    .disabled(isSaving)
+                    .disabled(package.isMissingADate || isSaving)
             }
         }
     }
@@ -258,7 +270,7 @@ struct BuyAgainView: View {
             let newPackage = try product.makePackage(
                 amount: package.amount ?? 1,
                 unit: package.unit,
-                purchaseDate: package.purchaseDate,
+                purchaseDate: package.confirmedPurchaseDate,
                 price: package.price,
                 expirationDate: package.expirationDate,
                 storageLocation: package.storageLocation,

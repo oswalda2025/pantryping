@@ -6,7 +6,7 @@
 import Foundation
 import SwiftData
 
-// FROZEN: this is the exact shape shipped as version 2. Don't edit it — SchemaV3 is current.
+// FROZEN: this is the exact shape shipped as version 2. Don't edit it — SchemaV4 is current.
 // Version 2 of the database. It separates four ideas that V1 lumped together:
 //   Product      — reusable details for a food (name, serving size, nutrition, photo)
 //   GroceryItem  — one purchased package or batch of a product (dates, price, amount left)

@@ -166,11 +166,31 @@ extension PreparedMeal {
 
 extension MealIngredient {
     var unit: MeasureUnit { MeasureUnit(rawValue: unitRaw) ?? .serving }
-    var nutrition: NutritionFacts { NutritionFacts(calories: calories, carbs: carbs, protein: protein, fat: fat) }
+    var nutrition: NutritionFacts {
+        get { NutritionFacts(calories: calories, carbs: carbs, protein: protein, fat: fat) }
+        set {
+            calories = newValue.calories
+            carbs = newValue.carbs
+            protein = newValue.protein
+            fat = newValue.fat
+        }
+    }
     var amountText: String { Quantity.text(Quantity.value(amountMilli), unit: unit) }
+
+    // The kitchen item this was taken from, while the use that took it still exists.
+    var linkedPackage: GroceryItem? {
+        guard let entry = usageEntry, let package = entry.package, entry.unit == package.quantityUnit else { return nil }
+        return package
+    }
+
+    // Taken from the kitchen, but there's no use left to adjust: recorded before V4, or the
+    // use was undone from the item's History. Its amount can't be corrected from the meal.
+    var isLockedForCorrection: Bool {
+        fromInventory && linkedPackage == nil
+    }
 }
 
-// One ingredient being added in the meal-prep form, before anything is saved.
+// One ingredient in the meal form, before anything is saved.
 // A struct is a value type: copying it copies the data, which suits form state.
 struct IngredientDraft: Identifiable {
     let id = UUID()
@@ -179,6 +199,16 @@ struct IngredientDraft: Identifiable {
     var package: GroceryItem?
     var amount: Double
     var unit: MeasureUnit
+    // When editing a saved meal: the ingredient this row started from (nil for a new row).
+    var existing: MealIngredient? = nil
+}
+
+extension IngredientDraft {
+    // A row for an ingredient already saved on a meal.
+    init(editing ingredient: MealIngredient) {
+        self.init(name: ingredient.name, package: ingredient.linkedPackage,
+                  amount: Quantity.value(ingredient.amountMilli), unit: ingredient.unit, existing: ingredient)
+    }
 }
 
 // Creating a prepared meal touches several packages at once, so it lives in one place.
@@ -246,6 +276,8 @@ enum MealPrep {
                 let entry = try package.use(milli, reason: .mealPrep, on: preparedDate)
                 ingredient = MealIngredient(name: package.displayName, amountMilli: milli, unit: package.quantityUnit,
                                             fromInventory: true, nutrition: entry.nutrition)
+                // Remembering the exact use lets a later correction move only the difference.
+                ingredient.usageEntry = entry
             } else {
                 // Not tracked in the kitchen: recorded as typed, with no nutrition.
                 ingredient = MealIngredient(name: draft.name, amountMilli: Quantity.milli(draft.amount), unit: draft.unit,
@@ -268,5 +300,283 @@ enum MealPrep {
             meal.nutritionSourceRaw = NutritionSource.calculated.rawValue
         }
         return meal
+    }
+}
+
+// MARK: - Correcting a meal
+
+extension MealPrep {
+    // Fixes a saved meal: name, ingredients and their amounts, yield, nutrition, and details.
+    // An edit corrects a mistake, so only the DIFFERENCE moves in or out of each item:
+    // 200 g → 150 g of chicken puts 50 g back; 150 g → 200 g takes 50 g more. Removing an
+    // ingredient puts its amount back; adding one takes it out. Like making a meal, every
+    // change is checked first, and nothing is touched unless all of them are valid.
+    // What was already eaten stays logged exactly as it was.
+    // (Deleting a meal is different: it never puts anything back — see `undoMealPrep`.)
+    static func correctMeal(
+        _ meal: PreparedMeal,
+        name: String,
+        ingredients drafts: [IngredientDraft],
+        yield: Yield,
+        manualBatchNutrition: NutritionFacts?,
+        storageLocation: StorageLocation,
+        expirationDate: Date?,
+        expirationSource: ExpirationSource,
+        notes: String,
+        on date: Date = .now,
+        in context: ModelContext
+    ) throws {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { throw InventoryError.missingName }
+
+        // 1. Yield. The unit the meal is tracked in (portions or grams) stays the same,
+        //    because what's been eaten was recorded in it.
+        let portions = yield.portions.flatMap { $0 > 0 ? $0 : nil }
+        let weight = yield.cookedWeightGrams.flatMap { $0 > 0 ? $0 : nil }
+        guard portions != nil || weight != nil else { throw InventoryError.missingYield }
+        guard let trackedAmount = meal.quantityUnit == .gram ? weight : portions else {
+            throw InventoryError.cantCorrect(meal.quantityUnit == .gram
+                ? "This meal is tracked by its cooked weight, so the weight can't be left blank."
+                : "This meal is tracked by portions, so the number of portions can't be left blank.")
+        }
+        let newStarting = Quantity.milli(trackedAmount)
+        guard newStarting > 0 else { throw InventoryError.invalidAmount }
+        let alreadyGone = meal.startingAmountMilli - meal.remainingAmountMilli
+        guard newStarting >= alreadyGone else {
+            throw InventoryError.cantCorrect(
+                "\(meal.amountText(milli: alreadyGone)) of this meal is already logged, so the yield can't be less than that.")
+        }
+
+        // 2. Ingredients: work out every change and the net effect on each item.
+        struct AmountChange {
+            let ingredient: MealIngredient
+            let entry: UsageEntry
+            let newMilli: Int
+        }
+        var amountChanges: [AmountChange] = []
+        var untrackedEdits: [(ingredient: MealIngredient, draft: IngredientDraft)] = []
+        var additions: [(draft: IngredientDraft, package: GroceryItem?, milli: Int)] = []
+        // Positive = more taken out of the item, negative = put back.
+        var netByPackage: [PersistentIdentifier: Int] = [:]
+        var packages: [PersistentIdentifier: GroceryItem] = [:]
+        func record(_ package: GroceryItem, _ delta: Int) {
+            packages[package.persistentModelID] = package
+            netByPackage[package.persistentModelID, default: 0] += delta
+        }
+
+        let current = meal.ingredients ?? []
+        let keptIDs = Set(drafts.compactMap { $0.existing?.persistentModelID })
+        let removed = current.filter { !keptIDs.contains($0.persistentModelID) }
+
+        for draft in drafts {
+            if let ingredient = draft.existing {
+                guard ingredient.meal?.persistentModelID == meal.persistentModelID else {
+                    throw InventoryError.cantCorrect("\(ingredient.name) belongs to a different meal.")
+                }
+                if let package = ingredient.linkedPackage, let entry = ingredient.usageEntry {
+                    let old = entry.amountMilli
+                    let new = try milli(for: draft, from: package, available: package.remainingAmountMilli + old)
+                    if new != old {
+                        amountChanges.append(AmountChange(ingredient: ingredient, entry: entry, newMilli: new))
+                        record(package, new - old)
+                    }
+                } else if ingredient.fromInventory {
+                    guard Quantity.milli(draft.amount) == ingredient.amountMilli, draft.unit == ingredient.unit else {
+                        throw InventoryError.cantCorrect(
+                            "\(ingredient.name) can't be changed here because it's no longer linked to an item in your kitchen. To fix the amount, undo that use in the item's History.")
+                    }
+                } else {
+                    guard draft.amount > 0, Quantity.milli(draft.amount) > 0 else { throw InventoryError.invalidAmount }
+                    untrackedEdits.append((ingredient, draft))
+                }
+            } else if let package = draft.package {
+                guard package.status == .active else {
+                    throw InventoryError.cantCorrect("\(package.displayName) is no longer in your kitchen.")
+                }
+                let new = try milli(for: draft, from: package, available: package.remainingAmountMilli)
+                additions.append((draft, package, new))
+                record(package, new)
+            } else {
+                guard draft.amount > 0, Quantity.milli(draft.amount) > 0 else { throw InventoryError.invalidAmount }
+                additions.append((draft, nil, Quantity.milli(draft.amount)))
+            }
+        }
+        for ingredient in removed {
+            if let package = ingredient.linkedPackage, let entry = ingredient.usageEntry {
+                record(package, -entry.amountMilli)
+            }
+        }
+
+        // 3. Each item's net change must fit: never below zero, never above its package size.
+        for (id, net) in netByPackage {
+            guard let package = packages[id] else { continue }
+            if net > 0 {
+                guard package.status == .active else {
+                    throw InventoryError.cantCorrect("\(package.displayName) is no longer in your kitchen, so no more can be taken from it.")
+                }
+                guard net <= package.remainingAmountMilli else {
+                    throw InventoryError.notEnoughLeft(available: "\(package.displayName): \(package.remainingText)")
+                }
+            } else if net < 0, package.remainingAmountMilli - net > package.startingAmountMilli {
+                throw InventoryError.cantCorrect(
+                    "That would put more back into \(package.displayName) than its package size (\(package.startingText)). Correct that item's amount first.")
+            }
+        }
+
+        // 4. Everything is valid: apply it. One net change per item, so nothing is counted twice.
+        for (id, net) in netByPackage where net != 0 {
+            guard let package = packages[id] else { continue }
+            let wasEmpty = package.remainingAmountMilli == 0
+            let moved = package.amountText(milli: abs(net))
+            package.remainingAmountMilli -= net
+            package.addEvent(.corrected, date: date,
+                             detail: "Meal “\(trimmedName)”: \(net > 0 ? "\(moved) more used" : "\(moved) put back")")
+            if package.remainingAmountMilli == 0 && package.status == .active {
+                package.finish(on: date, detail: "All used up")
+            } else if wasEmpty && package.remainingAmountMilli > 0 && package.status == .used {
+                package.restoreToKitchen(on: date)
+            }
+        }
+        for change in amountChanges {
+            // Nutrition was saved for the old amount; scale it, so later product edits don't leak in.
+            let factor = Double(change.newMilli) / Double(max(change.entry.amountMilli, 1))
+            change.entry.nutrition = change.entry.nutrition.scaled(by: factor)
+            change.entry.amountMilli = change.newMilli
+            change.ingredient.amountMilli = change.newMilli
+            change.ingredient.nutrition = change.entry.nutrition
+        }
+        for edit in untrackedEdits {
+            let trimmed = edit.draft.name.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { edit.ingredient.name = trimmed }
+            edit.ingredient.amountMilli = Quantity.milli(edit.draft.amount)
+            edit.ingredient.unitRaw = edit.draft.unit.rawValue
+        }
+        for ingredient in removed {
+            // Its amount was put back above, so its use record goes too. Unlinking first
+            // takes them out of the meal's and package's lists right away; SwiftData would
+            // otherwise keep showing deleted objects there until the next save.
+            if ingredient.linkedPackage != nil, let entry = ingredient.usageEntry {
+                entry.package = nil
+                context.delete(entry)
+            }
+            ingredient.meal = nil
+            context.delete(ingredient)
+        }
+        var finalIngredients = current.filter { keptIDs.contains($0.persistentModelID) }
+        for addition in additions {
+            let ingredient: MealIngredient
+            if let package = addition.package {
+                let entry = package.makeUsageEntry(addition.milli, reason: .mealPrep, on: meal.preparedDate)
+                ingredient = MealIngredient(name: package.displayName, amountMilli: addition.milli, unit: package.quantityUnit,
+                                            fromInventory: true, nutrition: entry.nutrition)
+                ingredient.usageEntry = entry
+            } else {
+                ingredient = MealIngredient(name: addition.draft.name, amountMilli: addition.milli, unit: addition.draft.unit,
+                                            fromInventory: false, nutrition: .empty)
+            }
+            ingredient.meal = meal
+            finalIngredients.append(ingredient)
+        }
+
+        // Yield: what's already been eaten stays eaten; the rest follows the new total.
+        let mealWasEmpty = meal.remainingAmountMilli == 0
+        meal.totalPortions = portions
+        meal.totalWeightGrams = weight
+        meal.startingAmountMilli = newStarting
+        meal.remainingAmountMilli = newStarting - alreadyGone
+        if meal.remainingAmountMilli == 0 && meal.status == .active {
+            meal.status = .used
+        } else if mealWasEmpty && meal.remainingAmountMilli > 0 && meal.status == .used {
+            meal.status = .active
+        }
+
+        // Nutrition: typed-in values win; otherwise recalculated from the ingredients.
+        if let manual = manualBatchNutrition, !manual.isEmpty {
+            meal.batchNutrition = manual
+            meal.nutritionSourceRaw = NutritionSource.manual.rawValue
+        } else {
+            var total = NutritionTotal()
+            finalIngredients.forEach { total.add($0.nutrition) }
+            let complete = finalIngredients.isEmpty ? NutritionFacts.empty : total.completeFacts
+            meal.batchNutrition = complete
+            meal.nutritionSourceRaw = (complete.isEmpty ? NutritionSource.none : .calculated).rawValue
+        }
+
+        meal.name = trimmedName
+        meal.storageLocation = storageLocation
+        meal.expirationDate = expirationDate.map { CalendarDay.noon($0) }
+        meal.expirationSource = expirationDate == nil ? .entered : expirationSource
+        meal.notes = notes
+    }
+
+    // A typed amount in an item's stored unit, allowing up to `available`.
+    private static func milli(for draft: IngredientDraft, from package: GroceryItem, available: Int) throws -> Int {
+        guard draft.amount > 0, draft.amount.isFinite else { throw InventoryError.invalidAmount }
+        guard let base = package.converter.toBase(draft.amount, from: draft.unit) else {
+            throw InventoryError.noConversion(from: draft.unit)
+        }
+        let milli = Quantity.snapped(Quantity.milli(base), toRemaining: available)
+        guard milli > 0 else { throw InventoryError.invalidAmount }
+        return milli
+    }
+}
+
+// MARK: - Undoing a meal prep
+
+extension PreparedMeal {
+    // "Undo Meal Prep" is for a meal that was recorded by mistake. It's only offered while
+    // nothing has been eaten: once some is eaten, the rest is cooked food in your fridge,
+    // and putting raw ingredients back would count the same food twice.
+    var canUndoMealPrep: Bool {
+        status == .active
+            && remainingAmountMilli == startingAmountMilli
+            && (usageEntries ?? []).isEmpty
+            && (ingredients ?? []).allSatisfy { !$0.isLockedForCorrection }
+    }
+
+    // Why "Undo Meal Prep" isn't available, or nil when it is.
+    var undoMealPrepBlocker: String? {
+        if canUndoMealPrep { return nil }
+        if status != .active { return "This meal is no longer in your kitchen." }
+        if remainingAmountMilli != startingAmountMilli || !(usageEntries ?? []).isEmpty {
+            return "Some of this meal has been eaten, so its ingredients can't go back — the rest is cooked food now."
+        }
+        return "Some ingredients are no longer linked to items in your kitchen (recorded before this update, or already put back)."
+    }
+}
+
+extension MealPrep {
+    // Puts every kitchen ingredient back exactly as it was taken, then deletes the meal.
+    // Checks everything first; on any problem nothing changes.
+    static func undoMealPrep(_ meal: PreparedMeal, on date: Date = .now, in context: ModelContext) throws {
+        guard meal.canUndoMealPrep else {
+            throw InventoryError.cantCorrect(meal.undoMealPrepBlocker ?? "This meal prep can't be undone.")
+        }
+        var returnByPackage: [PersistentIdentifier: (package: GroceryItem, milli: Int)] = [:]
+        for ingredient in meal.ingredients ?? [] {
+            guard let package = ingredient.linkedPackage, let entry = ingredient.usageEntry else { continue }
+            returnByPackage[package.persistentModelID, default: (package, 0)].milli += entry.amountMilli
+        }
+        for (package, milli) in returnByPackage.values
+        where package.remainingAmountMilli + milli > package.startingAmountMilli {
+            throw InventoryError.cantCorrect(
+                "That would put more back into \(package.displayName) than its package size (\(package.startingText)). Correct that item's amount first.")
+        }
+        for (package, milli) in returnByPackage.values {
+            let wasEmpty = package.remainingAmountMilli == 0
+            package.remainingAmountMilli += milli
+            package.addEvent(.corrected, date: date,
+                             detail: "Meal prep “\(meal.name)” undone: \(package.amountText(milli: milli)) put back")
+            if wasEmpty && package.status == .used {
+                package.restoreToKitchen(on: date)
+            }
+        }
+        for ingredient in meal.ingredients ?? [] {
+            if ingredient.linkedPackage != nil, let entry = ingredient.usageEntry {
+                entry.package = nil
+                context.delete(entry)
+            }
+        }
+        context.delete(meal)
     }
 }

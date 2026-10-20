@@ -106,7 +106,7 @@ struct ScanBarcodeView: View {
         .navigationDestination(item: $route) { route in
             switch route {
             case .buyAgain(let product):
-                BuyAgainView(product: product, onSaved: onSaved)
+                BuyAgainView(product: product, afterScan: true, onSaved: onSaved)
             case .newProduct(let lookup, let barcode):
                 NewGroceryView(lookup: lookup, barcode: barcode, onSaved: onSaved)
             }

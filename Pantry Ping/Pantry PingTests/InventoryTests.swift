@@ -16,7 +16,7 @@ struct InventoryTests {
 
     init() throws {
         let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV3.self),
+            for: Schema(versionedSchema: CurrentSchema.self),
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         context = ModelContext(container)

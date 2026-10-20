@@ -285,7 +285,12 @@ struct GroceryDetailView: View {
             if item.originalExpirationDate != item.expirationDate {
                 dateRow("Original date", item.originalExpirationDate, fallback: "None")
             }
-            dateRow("Purchased", item.purchaseDate)
+            if let bought = item.knownPurchaseDate {
+                dateRow("Purchased", bought)
+            } else {
+                LabeledContent("Purchased", value: "Not entered")
+                dateRow("Added", item.dateAdded)
+            }
             dateRow("Opened", item.dateOpened)
             dateRow("Cooked", item.dateCooked)
             dateRow("Frozen", item.dateFrozen)
