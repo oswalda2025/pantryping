@@ -23,6 +23,8 @@ nonisolated struct ReminderItem: Equatable, Sendable {
     /// True when the date came from general guidance rather than the user, so the
     /// reminder says "suggested" instead of "expires".
     var isSuggested = false
+    /// In the freezer: the date is about quality, so the reminder says "best quality by".
+    var isFrozen = false
 }
 
 /// One item mentioned in a reminder. `key` is the item's key plus the use-by day it was
@@ -32,6 +34,7 @@ nonisolated struct ReminderEntry: Equatable, Sendable {
     let name: String
     let daysLeft: Int
     let isSuggested: Bool
+    var isFrozen = false
 }
 
 /// One notification we intend to schedule.
@@ -120,7 +123,7 @@ enum ExpirationReminders {
                 return lhs.item.name < rhs.item.name
             }.map { entry in
                 ReminderEntry(key: entryKey(for: entry.item, calendar: calendar), name: entry.item.name,
-                              daysLeft: entry.daysLeft, isSuggested: entry.item.isSuggested)
+                              daysLeft: entry.daysLeft, isSuggested: entry.item.isSuggested, isFrozen: entry.item.isFrozen)
             }
             let (title, body) = message(for: entries)
             reminders.append(PlannedReminder(
@@ -293,7 +296,9 @@ enum ExpirationReminders {
         if entries.count == 1, let only = entries.first {
             let name = only.name
             let title: String
-            if only.isSuggested {
+            if only.isFrozen && !only.isSuggested {
+                title = "\(name): best quality by \(dayPhrase(only.daysLeft))"
+            } else if only.isSuggested {
                 title = "\(name): suggested use-by \(dayPhrase(only.daysLeft))"
             } else {
                 switch only.daysLeft {
@@ -308,6 +313,9 @@ enum ExpirationReminders {
         var parts = entries.prefix(maxNamesInBody).map { entry -> String in
             if entry.isSuggested {
                 return "\(entry.name) suggested use-by \(dayPhrase(entry.daysLeft))"
+            }
+            if entry.isFrozen {
+                return "\(entry.name) best quality by \(dayPhrase(entry.daysLeft))"
             }
             switch entry.daysLeft {
             case 0: return "\(entry.name) expires today"
@@ -331,12 +339,12 @@ extension ExpirationReminders {
         let groceries = packages.compactMap { item -> ReminderItem? in
             guard item.status == .active, let date = item.expirationDate else { return nil }
             return ReminderItem(key: "package.\(item.id.uuidString)", name: item.displayName, expirationDate: date,
-                                isSuggested: item.expirationSource == .suggested)
+                                isSuggested: item.expirationSource == .suggested, isFrozen: item.storageLocation == .freezer)
         }
         let prepared = meals.compactMap { meal -> ReminderItem? in
             guard meal.status == .active, let date = meal.expirationDate else { return nil }
             return ReminderItem(key: "meal.\(meal.id.uuidString)", name: meal.name, expirationDate: date,
-                                isSuggested: meal.expirationSource == .suggested)
+                                isSuggested: meal.expirationSource == .suggested, isFrozen: meal.storageLocation == .freezer)
         }
         return groceries + prepared
     }
@@ -345,7 +353,7 @@ extension ExpirationReminders {
 // Saving entries inside a notification's `userInfo`, which only holds property-list values.
 extension ReminderEntry {
     nonisolated var userInfo: [String: Any] {
-        ["key": key, "name": name, "daysLeft": daysLeft, "suggested": isSuggested]
+        ["key": key, "name": name, "daysLeft": daysLeft, "suggested": isSuggested, "frozen": isFrozen]
     }
 
     /// nil when the notification has no entries (posted by an older version).
@@ -354,7 +362,8 @@ extension ReminderEntry {
         return raw.compactMap { dictionary in
             guard let key = dictionary["key"] as? String, let name = dictionary["name"] as? String,
                   let daysLeft = dictionary["daysLeft"] as? Int else { return nil }
-            return ReminderEntry(key: key, name: name, daysLeft: daysLeft, isSuggested: dictionary["suggested"] as? Bool ?? false)
+            return ReminderEntry(key: key, name: name, daysLeft: daysLeft, isSuggested: dictionary["suggested"] as? Bool ?? false,
+                                 isFrozen: dictionary["frozen"] as? Bool ?? false)
         }
     }
 }

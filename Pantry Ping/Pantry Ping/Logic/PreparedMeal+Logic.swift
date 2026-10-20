@@ -158,7 +158,8 @@ extension PreparedMeal {
 
     func freshnessText(now: Date) -> String {
         if let days = daysRemaining(now: now) {
-            return ExpirationStatus.label(daysRemaining: days, isSuggested: expirationSource == .suggested)
+            return ExpirationStatus.label(daysRemaining: days, isSuggested: expirationSource == .suggested,
+                                          isFrozen: storageLocation == .freezer)
         }
         return "Made \(GroceryItem.relativeDayText(from: preparedDate, now: now))"
     }

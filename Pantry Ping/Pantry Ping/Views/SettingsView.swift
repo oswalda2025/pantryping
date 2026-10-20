@@ -78,8 +78,8 @@ struct SettingsView: View {
                 } header: {
                     Text("Barcode Lookup")
                 } footer: {
-                    Text(usdaKey.isEmpty
-                         ? "Scanning checks USDA FoodData Central, then Open Food Facts. Without your own free key, USDA allows only a few lookups per hour, so most scans will use Open Food Facts. Only the barcode number is sent."
+                    Text(FoodLookup.personalKey(usdaKey) == nil
+                         ? "Scanning uses Open Food Facts, a free worldwide database. Optionally, add your own free USDA key to check official US label data first. Only the barcode number is sent."
                          : "Scanning checks USDA FoodData Central with your key, then Open Food Facts. Only the barcode number is sent.")
                 }
 

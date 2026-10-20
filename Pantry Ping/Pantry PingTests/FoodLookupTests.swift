@@ -115,3 +115,17 @@ struct FoodLookupTests {
         #expect(saved.servingDescription == "20 g")
     }
 }
+
+// Open Food Facts by default; USDA only with the user's own key (no shared key in the app).
+struct LookupSourceTests {
+    @Test func withoutAKeyOnlyOpenFoodFactsIsAsked() {
+        #expect(FoodLookup.sources(usdaKey: nil) == [.openFoodFacts])
+        #expect(FoodLookup.sources(usdaKey: "") == [.openFoodFacts])
+        #expect(FoodLookup.sources(usdaKey: "   ") == [.openFoodFacts])
+    }
+
+    @Test func withAKeyUSDAIsAskedFirst() {
+        #expect(FoodLookup.sources(usdaKey: " abc123 ") == [.usda, .openFoodFacts])
+        #expect(FoodLookup.personalKey(" abc123 ") == "abc123")
+    }
+}

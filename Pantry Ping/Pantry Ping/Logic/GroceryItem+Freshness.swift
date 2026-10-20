@@ -20,7 +20,8 @@ extension GroceryItem {
     // With a date: "Expires tomorrow". Without one: what we know instead, e.g. "Frozen 4 days ago".
     func freshnessText(now: Date, calendar: Calendar = .current) -> String {
         if let days = daysRemaining(now: now, calendar: calendar) {
-            return ExpirationStatus.label(daysRemaining: days, isSuggested: expirationSource == .suggested)
+            return ExpirationStatus.label(daysRemaining: days, isSuggested: expirationSource == .suggested,
+                                          isFrozen: storageLocation == .freezer)
         }
         if let stateDate = dateOfCurrentState {
             let text = "\(foodState.displayName) \(GroceryItem.relativeDayText(from: stateDate, now: now, calendar: calendar))"

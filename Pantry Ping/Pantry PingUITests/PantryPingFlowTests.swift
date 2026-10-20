@@ -37,9 +37,9 @@ final class PantryPingFlowTests: PantryPingUITestCase {
     func testSampleGroceriesAreGroupedByUrgency() {
         loadSamples()
         keepScreenshot(named: "Kitchen with sample groceries")
-        XCTAssertTrue(app.staticTexts["Expired"].exists)
+        XCTAssertTrue(app.staticTexts["Past Date"].exists)
         XCTAssertTrue(app.staticTexts["Needs Attention"].exists)
-        XCTAssertTrue(row("Strawberries").label.contains("Expired yesterday"))
+        XCTAssertTrue(row("Strawberries").label.contains("Past date · yesterday"))
         XCTAssertTrue(row("Milk").label.contains("Expires tomorrow"))
 
         // Lists only create rows that are on screen, so filter to the Freezer to reach the chicken.

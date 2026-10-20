@@ -36,8 +36,10 @@ nonisolated struct FoodLookupResult: Hashable {
     var source: NutritionDataSource
 }
 
-// Looks a barcode up online: USDA FoodData Central first (official US label data),
-// then Open Food Facts (worldwide, crowd-sourced). Only the barcode number is sent.
+// Looks a barcode up online. Open Food Facts (worldwide, crowd-sourced, no key needed) is
+// always used. USDA FoodData Central (official US label data) is checked first only when
+// the user has added their own free USDA key — there's no shared key built into the app.
+// Only the barcode number is sent.
 // The parsing functions are pure, so they're tested against real saved responses.
 enum FoodLookup {
     enum Outcome: Equatable {
@@ -46,9 +48,17 @@ enum FoodLookup {
         case offline
     }
 
-    // Without a personal key, USDA's shared demo key allows only a few lookups per hour.
-    static let demoKey = "DEMO_KEY"
     static let usdaKeyStorageKey = "usdaAPIKey"
+
+    // Which databases a lookup asks, in order. USDA only with the user's own key.
+    nonisolated static func sources(usdaKey: String?) -> [NutritionDataSource] {
+        personalKey(usdaKey) == nil ? [.openFoodFacts] : [.usda, .openFoodFacts]
+    }
+
+    // The trimmed key, or nil when none was entered.
+    nonisolated static func personalKey(_ usdaKey: String?) -> String? {
+        (usdaKey?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+    }
 
     // MARK: - Barcodes
 
@@ -73,19 +83,19 @@ enum FoodLookup {
         if ProcessInfo.processInfo.arguments.contains("-stubFoodLookup") {
             return stubbedOutcome(barcode)
         }
-        let key = (usdaKey?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 } ?? demoKey
         var reachedAnyone = false
 
-        // `async let` would run both at once, but USDA is preferred, so it goes first.
-        switch await fetchUSDA(barcode, key: key) {
-        case .success(let result?): return .found(result)
-        case .success(nil): reachedAnyone = true
-        case .failure: break
-        }
-        switch await fetchOpenFoodFacts(barcode) {
-        case .success(let result?): return .found(result)
-        case .success(nil): reachedAnyone = true
-        case .failure: break
+        // One at a time, in order: when USDA is used it's preferred, so it goes first.
+        for source in sources(usdaKey: usdaKey) {
+            let outcome = switch source {
+            case .usda: await fetchUSDA(barcode, key: personalKey(usdaKey) ?? "")
+            default: await fetchOpenFoodFacts(barcode)
+            }
+            switch outcome {
+            case .success(let result?): return .found(result)
+            case .success(nil): reachedAnyone = true
+            case .failure: break
+            }
         }
         return reachedAnyone ? .notFound : .offline
     }

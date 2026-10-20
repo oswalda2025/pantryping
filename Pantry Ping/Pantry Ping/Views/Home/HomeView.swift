@@ -137,7 +137,7 @@ struct HomeView: View {
             now: now
         )
         let groups: [(title: String, statuses: [ExpirationStatus])] = [
-            ("Expired", [.expired]),
+            ("Past Date", [.expired]),
             ("Needs Attention", [.urgent]),
             ("Use Soon", [.useSoon]),
             ("Your Food", [.fresh, .noDate]),
@@ -255,7 +255,7 @@ private struct PantrySummary: View {
         case (_, 0):
             return "\(expired) \(expired == 1 ? "item is" : "items are") past \(expired == 1 ? "its" : "their") date."
         default:
-            // Matches the section names below: "Needs Attention" and "Expired".
+            // Matches the section names below: "Needs Attention" and "Past Date".
             return "\(urgent) \(urgent == 1 ? "needs" : "need") attention · \(expired) past date."
         }
     }

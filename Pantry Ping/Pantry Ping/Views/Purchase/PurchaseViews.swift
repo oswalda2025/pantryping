@@ -90,7 +90,7 @@ struct NewGroceryView: View {
                 }
             } else if let barcode {
                 Section {
-                    Label("Barcode \(barcode) wasn't found in USDA or Open Food Facts. Add the details once and Pantry Ping will recognize it next time.",
+                    Label("Barcode \(barcode) wasn't found in the food databases. Add the details once and Pantry Ping will recognize it next time.",
                           systemImage: "barcode")
                         .font(.callout)
                         .foregroundStyle(.secondary)

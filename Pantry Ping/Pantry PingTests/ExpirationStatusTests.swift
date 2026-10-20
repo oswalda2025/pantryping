@@ -27,11 +27,30 @@ struct ExpirationStatusTests {
 
     @Test(arguments: zip(
         [-30, -14, -13, -4, -1, 0, 1, 2, 10],
-        ["Expired 2+ weeks ago", "Expired 2+ weeks ago", "Expired 13 days ago", "Expired 4 days ago",
-         "Expired yesterday", "Expires today", "Expires tomorrow", "2 days left", "10 days left"]
+        ["Past date · 2+ weeks ago", "Past date · 2+ weeks ago", "Past date · 13 days ago", "Past date · 4 days ago",
+         "Past date · yesterday", "Expires today", "Expires tomorrow", "2 days left", "10 days left"]
     ))
     func labels(days: Int, expected: String) {
         #expect(ExpirationStatus.label(daysRemaining: days) == expected)
+    }
+
+    // A passed package date isn't proof food is bad, so nothing says "Expired".
+    @Test func noLabelSaysExpired() {
+        for days in -40...40 {
+            for suggested in [false, true] {
+                for frozen in [false, true] {
+                    let label = ExpirationStatus.label(daysRemaining: days, isSuggested: suggested, isFrozen: frozen)
+                    #expect(!label.localizedCaseInsensitiveContains("expired"), "\(label)")
+                }
+            }
+        }
+    }
+
+    // Food kept frozen stays safe; its date is about quality, so it never says "Expires".
+    @Test(arguments: zip([-3, 0, 1, 30], ["Past best-quality date", "Best quality by today",
+                                           "Best quality by tomorrow", "Best quality · 30 days left"]))
+    func frozenLabels(days: Int, expected: String) {
+        #expect(ExpirationStatus.label(daysRemaining: days, isFrozen: true) == expected)
     }
 
     @Test func oneMinuteBeforeMidnightCountsTomorrowAsOneDay() {

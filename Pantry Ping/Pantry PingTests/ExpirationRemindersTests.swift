@@ -177,6 +177,16 @@ struct ExpirationRemindersTests {
         #expect(plan.allSatisfy { $0.identifier.hasPrefix(ExpirationReminders.identifierPrefix) })
     }
 
+    @Test func frozenItemsAreRemindedAboutQualityNotExpiry() {
+        let now = date(2026, 9, 22, 7, 0)
+        var chicken = item("Chicken", expires: 2026, 9, 23)
+        chicken.isFrozen = true
+        let alone = ExpirationReminders.plan(for: [chicken], now: now, calendar: calendar)
+        #expect(alone.first?.title == "Chicken: best quality by tomorrow")
+        let mixed = ExpirationReminders.plan(for: [chicken, item("Milk", expires: 2026, 9, 23)], now: now, calendar: calendar)
+        #expect(mixed.first?.body == "Chicken best quality by tomorrow · Milk expires tomorrow")
+    }
+
     @Test func customHourIsUsed() {
         let now = date(2026, 9, 22, 7, 0)
         let plan = ExpirationReminders.plan(for: [item("Milk", expires: 2026, 9, 22)], now: now, calendar: calendar, hour: 18)

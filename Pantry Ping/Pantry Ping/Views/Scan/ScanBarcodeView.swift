@@ -91,7 +91,9 @@ struct ScanBarcodeView: View {
             } header: {
                 Text("Or Type It")
             } footer: {
-                Text("Looks up USDA FoodData Central, then Open Food Facts. Only the barcode number is sent.")
+                Text(FoodLookup.personalKey(usdaKey) == nil
+                     ? "Looks it up in Open Food Facts. Only the barcode number is sent."
+                     : "Looks it up in USDA FoodData Central, then Open Food Facts. Only the barcode number is sent.")
             }
 
             if let message {
