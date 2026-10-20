@@ -6,88 +6,89 @@ Read this first when resuming. It records where development stands, what was dec
 
 | | |
 | --- | --- |
-| **Current milestone** | 0 — Audit and baseline (done). Waiting on the owner's answers to the product questions before Milestone 1. |
-| **Branch** | `dev/v4-modes-meals`, created from `main` @ `ee3affb`. Nothing pushed. |
-| **Last commit on main** | `ee3affb` Deep audit fixes (same as the constitution's audit; nothing was committed after it). |
-| **Governing documents** | `../Constitution/Pantry-Ping-Constitution copy.pdf` (v1.0, articles, issue register AUD-01…44, decisions D1–D7) and `README.md`. |
+| **Branch** | `dev/v4-modes-meals`, created from `main` @ `ee3affb`. **Not pushed, not merged.** |
+| **Database** | SchemaV4 (lightweight from V3). On-disk upgrade tests cover V1, V2 and V3 → V4. |
+| **Milestones 0–7** | Done (see the table below). |
+| **Milestone 8** | Regression testing and release checks are in progress. Waiting on the owner's iPhone checks. |
+| **Governing documents** | `../Constitution/Pantry-Ping-Constitution copy.pdf` (v1.0; needs amending, see Known issues) and `README.md`. |
 
-## Milestone 0 — audit findings (2026-10-20)
+## Owner decisions (confirmed 2026-10-20)
 
-**Repository**
-- One branch (`main`), in sync with `origin/main`. No stashes, no other worktrees besides the temporary baseline one.
-- Native frameworks only: SwiftUI, SwiftData, VisionKit, AVFoundation, UserNotifications. No Swift packages, no entitlements file.
-- No hard-coded API keys. The USDA key is typed by the user and kept in UserDefaults; without one, the public `DEMO_KEY` is used.
-- No TODO/FIXME markers in the source.
-- The Xcode project uses file-system-synchronized groups, so new `.swift` files are picked up without editing `project.pbxproj`.
-- Device support is still iPhone **and iPad** (`TARGETED_DEVICE_FAMILY = 1,2`), with landscape on both. This is decision D5, still open.
+| Topic | Decision |
+| --- | --- |
+| Meal deletion | **Delete never puts ingredients back.** **Undo Meal Prep** puts every ingredient back, only while nothing has been eaten. Uneaten portions are cooked food, so returning raw ingredients would double-count. |
+| Devices (D5) | **iPhone only, portrait only** for v1 (`TARGETED_DEVICE_FAMILY = 1`). |
+| Date wording (D3) | **No "Expired".** A passed date reads "Past date · 4 days ago", and the Kitchen section is "Past Date". Freezer items read "Best quality …". The stricter "throw it out" advice for leftovers, thawed food and suggested dates is unchanged. |
+| Barcode lookup (D7) | **Open Food Facts by default.** USDA is checked first only with the user's own key (Settings → Barcode Lookup). There is no shared key in the app. |
+| Casual / Fitness | One `appMode` setting. **Casual** hides nutrition, the Log tab and the reason picker; its quick amounts A little / Half / Most / All = 25 / 50 / 75 / 100 % of what's **left**, saved with `isEstimate` and reason `other`. **Fitness** is exact entry with nutrition and the Food Log. Existing installs default to Fitness. Switching never changes data. |
+| Wording | **Item** = something in your kitchen. **Saved Product** = the reusable details. **Used Up** / **Thrown Away** are the statuses and buttons. **Past Items** is the History segment. |
 
-**Work in progress found in the working tree** (from an interrupted session on 2026-09-24; not built or tested yet):
-- `SchemaV4.swift` (new) adds `GroceryItem.purchaseDateKnown` (defaults to `true`) and the link `MealIngredient.usageEntry` ↔ `UsageEntry.mealIngredient`. `SchemaV3` is now marked frozen.
-- `MigrationPlan.swift` adds a `CurrentSchema` alias and a lightweight V3 → V4 stage. App, previews and tests now use `CurrentSchema`.
-- `Product.makePackage(purchaseDate: Date?)`: a nil date records "purchase date not entered" and adds an `added` event instead of `purchased`.
-- `GroceryItem.knownPurchaseDate` / `purchaseLabel`, and the new history kinds `added` and `corrected`.
-- `GroceryItem.correctionMilli(for:unit:)` and `correctAmount(remainingMilli:packageSizeMilli:)` for manual corrections. These are not counted as eaten.
-- Status wording changed: "Finished" → "Used Up".
+## Lead-developer decisions (the owner can overrule these)
 
-**Still open from the constitution's issue register:** AUD-03 (scan date rule), AUD-04 (meal editing), AUD-05 (package amount editing), AUD-06 (remainder on Used Up), AUD-12 (serving-size edits rewrite packages), AUD-13 (casual users see a calorie tracker), AUD-14 ("Expired" wording), AUD-15 (iPad/landscape), AUD-16 (large text), AUD-17 (Settings hidden), AUD-18 (terminology), AUD-19 (no undo banner), AUD-20 (dates below the fold after a scan), AUD-21 (deleting a product strips its packages' details), AUD-33 (stale delivered reminders), AUD-34 (household type over-promises), AUD-35, AUD-36.
-
-## Baseline test results (ee3affb, untouched copy, 2026-10-20)
-
-- Build: succeeded.
-- Unit tests: **84 / 84 passed**.
-- UI tests: **19 / 20 passed**. The one failure was `InventoryFlowTests.testGranolaProductPackageAndBuyAgain`: *"Failed to determine hittability of 'Done' Button"*. This is a test-helper flake: the keyboard's Done bar was queried while it was still animating in. It is fixed in `PantryPingUITestCase.dismissKeyboard()`.
-- The "CoreData error" lines in the logs come from the deliberate broken-database recovery test.
-
-## Decisions (made by the lead developer on 2026-10-20; the owner said "just start building")
-
-The owner can overrule any of these. Each is reversible.
-
-| # | Decision | Why |
-| --- | --- | --- |
-| 1 | **Deleting a meal never puts ingredients back.** **Undo Meal Prep** puts every ingredient back, but only while nothing has been eaten. | Once cooked, the uneaten portions are cooked food, not raw ingredients. Returning raw chicken while cooked portions exist would count the same food twice. Undo Meal Prep covers the "recorded by mistake" case. This differs from the master prompt's "restore the uneaten share". |
-| 2 | **Meal edits are corrections:** only the difference moves (200 g → 150 g puts back 50 g). All changes are validated first, then applied. The yield can't drop below what's been eaten, and past log entries are never rewritten. | A typo should be fixable without corrupting inventory or the Food Log. |
-| 3 | Meals made before V4 have no ingredient↔use link, so their **kitchen-ingredient amounts are locked**, with an explanation. Untracked ingredients, yield, nutrition and details stay editable. | Guessing the link could move the wrong food. |
-| 4 | **Casual / Fitness is a single setting** (`appMode`). Casual hides calories, macros, the Log tab and the reason picker. Its quick amounts are A little / Half / Most / All = 25 / 50 / 75 / 100 % of what's **left**, saved with `isEstimate = true` and reason `other` (never claimed as eaten). Fitness keeps today's exact flow. | Constitution D2. One data model; switching only changes presentation. |
-| 5 | **Existing installs default to Fitness**, so their experience is unchanged. New users choose a mode in onboarding. | Don't surprise current users. |
-| 6 | The separate "Nutrition Tracking" toggle from the earlier brief is **folded into the mode**: Casual means nutrition is hidden. | Two overlapping switches would confuse people. |
-| 7 | **Used Up with food left (Fitness only)** asks "Did you eat the rest?" (log it as eaten, or just mark Used Up). Casual just marks it Used Up. | Constitution D4. |
-| 8 | **Wording:** *Item* = something in your kitchen. *Saved Product* = the reusable details. *Used Up* and *Thrown Away* are both statuses and buttons. *Past Items* is the History segment. "Package size" stays as a field label. | The glossary from the earlier brief. It supersedes the constitution's "Finished / Threw Away", so the constitution needs amending. |
-| 9 | After a scan, **both dates start empty** and a purchase **or** use-by date is required. A missing purchase date is stored as unknown (`purchaseDateKnown = false`) and shown as "Not entered". This applies to New Item and Buy Again reached by scanning only. | Constitution D1. |
-| 10 | **Stale reminders:** each digest records `item key @ use-by day`. On every reschedule, delivered digests that are entirely stale are removed, and mixed ones are re-posted with only the valid items, as *passive* notifications (no banner or sound). Legacy digests without that data, and other apps' notifications, are never touched. | Keeps the 9 AM digest (no notification spam) while satisfying AUD-33. |
-| 11 | **Serving-size edits / product deletion:** packages counted in servings are first pinned to g/ml, along with their uses. | AUD-12 / AUD-21, with no schema change needed. |
-| 12 | **Left as is (owner's call):** iPhone + iPad and landscape (D5); "Expired" wording (D3); USDA key strategy for release (D7). | Platform and food-safety wording decisions belong to the owner. |
+| Decision | Why |
+| --- | --- |
+| Meal edits are corrections: only the difference moves (200 g → 150 g puts back 50 g). Everything is validated, then applied. The yield can't drop below what's been eaten, and past log entries are never rewritten. | Fix typos without corrupting inventory or the log. |
+| Meals made before V4 have no ingredient↔use link, so their kitchen-ingredient amounts are locked, with an explanation. | Guessing the link could move the wrong food. |
+| Used Up with food left (Fitness only) asks "Did you eat the rest?". | Constitution D4. |
+| After a scan, both dates start empty and a purchase **or** use-by date is required. An unknown purchase date is stored as unknown (`purchaseDateKnown = false`) and shown as "Not entered". | Constitution D1. |
+| Stale reminders: each digest records `item key @ use-by day`. Fully stale delivered digests are removed; mixed ones are re-posted as *passive* notifications with only the valid items. Legacy digests and other apps' notifications are never touched. | Keeps the 9 AM digest and fixes AUD-33. |
+| Serving-size edits and product deletion first pin serving-counted packages (and their uses) to g/ml. | AUD-12 / AUD-21, with no schema change. |
+| Undo banner after Used Up / Thrown Away. | AUD-19. |
 
 ## Milestones
 
 | Milestone | Status |
 | --- | --- |
 | 0 Audit and baseline | ✅ |
-| 1 SchemaV4 + migration tests (V1, V2, V3 → V4 on disk) | ✅ implemented and unit-tested |
-| 2 Barcode date rule | ✅ implemented, unit-tested, UI test updated |
-| 3 Casual / Fitness modes | ✅ implemented, unit + UI tests |
-| 4 Meal editing, Undo Meal Prep, deletion policy | ✅ implemented, unit + UI tests |
-| 5 Correct Amount, serving-size pinning (AUD-05, AUD-12, AUD-21) | ✅ implemented, unit + UI tests |
-| 6 UI/UX: Settings gear, terminology, Undo banner, scaled field widths, scrolling welcome | ✅ implemented. Dynamic Type is only partly done (see Known issues). |
-| 7 Reminder cleanup (AUD-33) | ✅ planning and cleanup logic unit-tested. Delivery behavior is device-only. |
-| 8 Regression run, analyzer, dark mode, docs | in progress |
-
-## Known issues / not done
-
-- **AUD-16 (Dynamic Type):** field widths in the package, Correct Amount and edit forms now scale. `NumberField` and `ProductFields` still use fixed widths. Not yet checked at the largest accessibility sizes.
-- **D3** ("Expired" vs "Past date"), **D5** (iPhone-only/portrait), and **D7** (USDA key) still need the owner's decision.
-- **AUD-34:** the onboarding household copy is softened, but the household type still only changes tips.
-- **AUD-35, AUD-36:** low-priority tech debt, untouched.
-- The constitution PDF still describes SchemaV3 and the old wording. It needs amending (Articles/Glossary/issue statuses).
+| 1 SchemaV4 + on-disk migration tests (V1, V2, V3 → V4) | ✅ unit-tested |
+| 2 Barcode date rule | ✅ unit + UI tests |
+| 3 Casual / Fitness modes | ✅ unit + UI tests |
+| 4 Meal editing, Undo Meal Prep, deletion policy | ✅ unit + UI tests |
+| 5 Correct Amount, serving-size pinning | ✅ unit + UI tests |
+| 6 UI/UX: Settings gear, wording, Undo banner, large-text rows, scrolling welcome | ✅ UI-tested in light mode. Dark mode and the largest text sizes haven't been checked visually yet. |
+| 7 Reminder cleanup, "Past date" / "Best quality" wording | ✅ planning and cleanup unit-tested; delivery is device-only |
+| 8 Regression run, analyzer, docs, release checks | in progress |
 
 ## Test results
 
-_See the latest run below; update after every run._
+| Run | Result |
+| --- | --- |
+| Baseline `ee3affb` | Unit 84/84 · UI 19/20 (helper flake, since fixed) |
+| `b9ae59d` clean build + analyzer (`ea65549`) | 0 warnings · 0 analyzer issues |
+| `b9ae59d` unit tests | **123/123** |
+| `b9ae59d` full UI suite (27 tests, sequential) | **26/27** in one run. `PersistenceTests` failed with a simulator accessibility error on relaunch (`kAXErrorServerNotFound`); re-run on its own it **passed 2/2**. |
+
+## Owner's iPhone checks
+
+| Check | Status |
+| --- | --- |
+| Camera scanning after a fresh install | ✅ owner confirmed it works |
+| 9 AM reminder arrives; marking that item Used Up removes it from Notification Center | owner will check tomorrow |
+| Install this build over existing data: items, meals and log intact (V3 → V4 upgrade) | after the changes above |
+| Casual Mode feels right in daily use | after the changes above |
+
+## Known issues / not done
+
+- Visual check of every screen in **dark mode** and at the **largest accessibility text sizes**.
+- **AUD-34:** the household type still only changes onboarding tips.
+- **AUD-35, AUD-36:** low-priority tech debt.
+- The **constitution PDF** still describes SchemaV3, the old wording, and open D1–D5/D7. It needs amending by the owner.
 
 ## Commits on `dev/v4-modes-meals`
 
-- `e811c96` SchemaV4, scan date rule, correction logic (unit 107/107)
-- `c055e8b` Modes, meal editing, Correct Amount, undo banner, reminder cleanup (unit 118/118)
+- `e811c96` SchemaV4, scan date rule, correction logic
+- `c055e8b` Modes, meal editing, Correct Amount, undo banner, reminder cleanup
+- `ea65549` Wording, undo-banner fix, large-text rows, UI tests
+- `b9ae59d` iPhone-only portrait, "Past date" wording, Open Food Facts by default
 
 ## Next action
 
-Finish Milestone 8: the full UI suite, the analyzer, a dark-mode screenshot tour, then commit. After that, the owner decides D3 / D5 / D7 and reviews decisions 1, 4 and 8.
+Once the full UI suite passes in one run, the owner does the iPhone checks (upgrade over existing data, Casual Mode). Then merge into `main`. See the merge plan below.
+
+## Merge plan (recommended)
+
+1. The full UI suite passes in one run on `dev/v4-modes-meals`.
+2. **Before** installing on the iPhone, tag the current `main` (`v0.3-schema-v3`) as a known-good rollback point.
+3. The owner installs the branch build over their real data and confirms the V3 → V4 upgrade (items, meals, log intact).
+4. Merge with `git merge --no-ff dev/v4-modes-meals`, so the whole V4 milestone is one revertible merge commit while each step stays in history.
+5. Push `main` and the tag to GitHub (only with the owner's go-ahead).

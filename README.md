@@ -10,6 +10,8 @@ Built with Swift, SwiftUI, and SwiftData. Everything stays on the device: there 
 
 ## Running it
 
+Pantry Ping is **iPhone-only and portrait-only** for version 1.
+
 1. Open `Pantry Ping/Pantry Ping.xcodeproj` in Xcode 26 or later.
 2. Pick an iPhone simulator, such as iPhone 17, from the device menu at the top.
 3. Press **⌘R**.
@@ -38,10 +40,10 @@ There are also two supporting types:
 | --- | --- |
 | **Welcome (first launch)** | Asks your name (optional), who the app is for (**Student**, **Living alone**, or **Family or household**, with a few tips), and **Casual or Fitness** mode. All three can be changed in Settings. There's no account: everything stays on the phone (see "Not built yet"). |
 | **Casual / Fitness Mode** | One setting over the same data. **Casual** hides calories, macros, and the Log tab, and Use Some offers **A little / Half / Most / All of it** (25 / 50 / 75 / 100 % of what's *left*), saved and labeled as estimates. **Fitness** keeps exact amounts, nutrition, and the Food Log. Switching never deletes or changes anything. Existing installs start in Fitness. |
-| **Kitchen** | Items grouped by urgency: **Expired**, **Needs Attention**, **Use Soon**, and **Your Food**. Each row shows how much is left ("279 g · 4.5 servings"). Also has an All / Fridge / Freezer / Pantry filter and search. **Settings** (gear) and **Saved Products** are on the toolbar. |
+| **Kitchen** | Items grouped by urgency: **Past Date**, **Needs Attention**, **Use Soon**, and **Your Food**. Each row shows how much is left ("279 g · 4.5 servings"). Also has an All / Fridge / Freezer / Pantry filter and search. **Settings** (gear) and **Saved Products** are on the toolbar. |
 | **Kitchen swipe actions** | Swipe right for **Use Some** or **Used Up**. Swipe left for **Thrown Away**, and for **Still Have It** on expired items. An **Undo** banner appears for a few seconds after Used Up or Thrown Away. In Fitness Mode, Used Up with food left asks **"Did you eat the rest?"**. |
 | **Adding items** | **+** opens your saved products for **Buy Again**, or **New Item** for something new. A new item asks for its name, an optional photo, and optional serving and nutrition details, together with the first package's size, price, dates, and storage. **Buy Again** only asks for the package details and reuses the saved product's name, photo, serving size, and nutrition. |
-| **Barcode scanning** | **+ → Scan Barcode** uses the iPhone camera (or you can type the number, e.g. in the Simulator). It looks the barcode up in **USDA FoodData Central** first, then **Open Food Facts**, and pre-fills a New Item form with the name, serving size, calories, macros, and package size for you to check. **A barcode can't tell when you bought something:** after a scan the dates come first, both start empty, and Save waits until you enter a **purchase date or a use-by date** (or both). A missing purchase date is saved as "Not entered", never as today. The product remembers its barcode, so scanning it again goes straight to **Buy Again** (with the same date rule). Unknown barcodes still open the form, and are recognized next time. Only the barcode number is sent. |
+| **Barcode scanning** | **+ → Scan Barcode** uses the iPhone camera (or you can type the number, e.g. in the Simulator). It looks the barcode up in **Open Food Facts** (and first in **USDA FoodData Central** if you've added your own USDA key), and pre-fills a New Item form with the name, serving size, calories, macros, and package size for you to check. **A barcode can't tell when you bought something:** after a scan the dates come first, both start empty, and Save waits until you enter a **purchase date or a use-by date** (or both). A missing purchase date is saved as "Not entered", never as today. The product remembers its barcode, so scanning it again goes straight to **Buy Again** (with the same date rule). Unknown barcodes still open the form, and are recognized next time. Only the barcode number is sent. |
 | **Photos** | Pick from your library or take one with the camera (on a real phone). The photo is saved once, with the product. |
 | **Use Some** | Enter the amount as servings or as a measured amount (g, kg, oz, lb, ml, cups, tbsp, pieces). You can't take more than what's left. A preview shows what will remain and the nutrition for that amount. **Use All** takes exactly what's left. When a product has several open packages, the one expiring first is suggested, but you can pick any of them. |
 | **Used Up / Thrown Away** | The item leaves the kitchen and stops getting reminders (pending and already-delivered ones). Its history is kept, and you can restore it. |
@@ -65,8 +67,8 @@ There are also two supporting types:
 
 ## Barcode lookup
 
-- **USDA FoodData Central** (Branded Foods) is official US label data from manufacturers. It needs a free API key: add yours in **⋯ → Settings → Barcode Lookup**. Without one, USDA's shared demo key allows only a few lookups per hour, and lookups fall back to Open Food Facts.
-- **Open Food Facts** is a worldwide, crowd-sourced database that needs no key. Quality varies.
+- **USDA FoodData Central** (Branded Foods) is official US label data from manufacturers. It's used **only if you add your own free API key** in **gear → Settings → Barcode Lookup**; then it's checked first. Pantry Ping ships with no shared key.
+- **Open Food Facts** is a worldwide, crowd-sourced database that needs no key, and is what scanning uses by default. Quality varies, so its numbers are always credited and marked "check against your package".
 - **Unit conversions:**
   - USDA stores barcodes padded to 14 digits (GTIN-14), so the app pads scanned codes before searching.
   - USDA gives nutrients per 100 g plus the label's serving size, so per serving = value × serving ÷ 100.
@@ -81,7 +83,8 @@ There are also two supporting types:
   - **Meal prep stored in the fridge:** 3 days from the prep date.
   - **Thawed meat and seafood:** 1 day (USDA: 1–2 days for ground meat, poultry, and seafood). The app also advises cooking right away if the food was thawed in cold water or the microwave.
 - **Freezing gets no date.** Food kept frozen the whole time stays safe, but its quality declines.
-- **Suggested dates never say "Expired".** They read "3 days left · suggested" or "Past suggested date", and always show a caveat: *"General guidance for food kept at 40°F (4°C) or below, not a safety guarantee."* Editing a suggested date makes it your own date.
+- **Nothing says "Expired".** Many package dates are about quality rather than safety, so a passed date reads **"Past date · 4 days ago"** (the Kitchen section is **Past Date**). Cooked leftovers, thawed food, and suggested dates still get the stricter "throw it out" advice once past. Items in the **freezer** read **"Best quality by …"**, in rows and reminders, because food kept frozen stays safe while its quality declines.
+- **Suggested dates have their own wording.** They read "3 days left · suggested" or "Past suggested date", and always show a caveat: *"General guidance for food kept at 40°F (4°C) or below, not a safety guarantee."* Editing a suggested date makes it your own date.
 
 ## Decisions and assumptions
 
