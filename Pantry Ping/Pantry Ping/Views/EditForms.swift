@@ -157,7 +157,7 @@ struct EditProductView: View {
                     Section { Text(errorMessage).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle("Edit Product")
+            .navigationTitle("Edit Saved Product")
             .navigationBarTitleDisplayMode(.inline)
             .keyboardDoneButton()
             .toolbar {

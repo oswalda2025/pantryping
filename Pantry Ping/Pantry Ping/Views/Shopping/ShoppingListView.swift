@@ -73,7 +73,7 @@ struct ShoppingListView: View {
                     ContentUnavailableView(
                         "Your list is empty",
                         systemImage: "cart",
-                        description: Text("Add things you plan to buy, or use “Add to Shopping List” on any grocery.")
+                        description: Text("Add things you plan to buy, or use “Add to Shopping List” on any item.")
                     )
                     .offset(y: 60)
                 }

@@ -75,7 +75,7 @@ struct MealsView: View {
                     ContentUnavailableView {
                         Label("No prepared meals", systemImage: "takeoutbag.and.cup.and.straw")
                     } description: {
-                        Text("Record a meal-prep batch from groceries in your kitchen, or enter a meal by hand.")
+                        Text("Record a meal-prep batch from items in your kitchen, or enter a meal by hand.")
                     } actions: {
                         Button("New Meal Prep") { isCreatingMeal = true }
                             .buttonStyle(.borderedProminent)

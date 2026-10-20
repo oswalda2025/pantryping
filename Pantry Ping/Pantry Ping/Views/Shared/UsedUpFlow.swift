@@ -94,9 +94,11 @@ private struct UndoBanner: ViewModifier {
                 .padding(.bottom, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .accessibilityElement(children: .contain)
-                // `.task(id:)` restarts the timer for each new notice and cancels it if the banner goes.
+                // `.task(id:)` restarts the timer for each new notice. SwiftUI also cancels it when
+                // the screen changes (e.g. popping back from an item); a cancelled timer must
+                // not hide the banner, so only a sleep that ran its full time does.
                 .task(id: notice.id) {
-                    try? await Task.sleep(for: .seconds(6))
+                    guard (try? await Task.sleep(for: .seconds(6))) != nil else { return }
                     withAnimation { self.notice = nil }
                 }
             }

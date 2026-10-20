@@ -8,11 +8,11 @@ import SwiftData
 
 // Two views of the past:
 // - Purchases: everything bought, grouped by day, with package sizes and costs.
-// - Finished: packages that left the kitchen (finished or thrown away), kept for history.
+// - Past Items: packages that left the kitchen (used up or thrown away), kept for history.
 struct HistoryView: View {
     enum Mode: String, CaseIterable, Identifiable {
         case purchases = "Purchases"
-        case finished = "Finished"
+        case finished = "Past Items"
         var id: String { rawValue }
     }
 
@@ -141,7 +141,7 @@ struct HistoryView: View {
             Section {
                 let finishedCount = resolvedItems.filter { $0.status == .used }.count
                 HStack {
-                    countTile(finishedCount, label: "Finished", systemImage: "checkmark.circle.fill", tint: .green)
+                    countTile(finishedCount, label: "Used Up", systemImage: "checkmark.circle.fill", tint: .green)
                     countTile(resolvedItems.count - finishedCount, label: "Thrown Away", systemImage: "trash.fill", tint: .red)
                 }
             }
@@ -188,10 +188,10 @@ struct HistoryView: View {
         switch mode {
         case .purchases where allPackages.isEmpty:
             ContentUnavailableView("No purchases yet", systemImage: "bag",
-                                   description: Text("Groceries you add show up here, grouped by the day you bought them."))
+                                   description: Text("Items you add show up here, grouped by the day you bought them."))
         case .finished where resolvedItems.isEmpty:
-            ContentUnavailableView("Nothing finished yet", systemImage: "clock.arrow.circlepath",
-                                   description: Text("Groceries you mark Finished or Threw Away show up here."))
+            ContentUnavailableView("No past items yet", systemImage: "clock.arrow.circlepath",
+                                   description: Text("Items you mark Used Up or Thrown Away show up here."))
         default:
             EmptyView()
         }
@@ -248,9 +248,9 @@ private struct HistoryRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    // "Finished yesterday" / "Thrown away 3 days ago"
+    // "Used up yesterday" / "Thrown away 3 days ago"
     private var detailText: String {
-        let verb = item.status == .used ? "Finished" : "Thrown away"
+        let verb = item.status == .used ? "Used up" : "Thrown away"
         guard let date = item.dateResolved else { return verb }
         return "\(verb) \(GroceryItem.relativeDayText(from: date, now: now))"
     }

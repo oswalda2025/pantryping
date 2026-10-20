@@ -12,7 +12,7 @@ final class InventoryFlowTests: PantryPingUITestCase {
     // → buy again without typing the nutrition again.
     func testGranolaProductPackageAndBuyAgain() {
         openNewProductForm()
-        type("Quaker Protein Granola", into: app.textFields["Product name, e.g. Protein Granola"])
+        type("Quaker Protein Granola", into: app.textFields["Item name, e.g. Protein Granola"])
 
         tap(app.buttons["Serving & Nutrition"].firstMatch, until: app.textFields["Serving size"])
         type("62", into: app.textFields["Serving size"])
@@ -22,7 +22,7 @@ final class InventoryFlowTests: PantryPingUITestCase {
         type("10", into: app.textFields["Protein"])
         type("7", into: app.textFields["Fat"])
         keepScreenshot(named: "New product form")
-        app.navigationBars["New Product"].buttons["Save"].tap()
+        app.navigationBars["New Item"].buttons["Save"].tap()
 
         // The box holds 5 × 62 g = 310 g.
         let granola = row("Quaker Protein Granola")
@@ -64,10 +64,10 @@ final class InventoryFlowTests: PantryPingUITestCase {
         type("Bananas", into: app.textFields["Add an item"])
         app.buttons["Add"].tap()
 
-        tap(app.buttons["Buy Bananas"], until: app.navigationBars["New Product"])
-        let name = app.textFields["Product name, e.g. Protein Granola"]
+        tap(app.buttons["Buy Bananas"], until: app.navigationBars["New Item"])
+        let name = app.textFields["Item name, e.g. Protein Granola"]
         XCTAssertEqual(name.value as? String, "Bananas")
-        app.navigationBars["New Product"].buttons["Save"].tap()
+        app.navigationBars["New Item"].buttons["Save"].tap()
 
         XCTAssertTrue(app.staticTexts["Your list is empty"].waitForExistence(timeout: 10))
         tap(app.buttons["Kitchen"].firstMatch, until: row("Bananas"))

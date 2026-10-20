@@ -62,7 +62,7 @@ struct ProductCatalogView: View {
                     ContentUnavailableView(
                         "No saved products yet",
                         systemImage: "square.grid.2x2",
-                        description: Text("Products are saved the first time you add a grocery, so buying again is quick.")
+                        description: Text("Products are saved the first time you add an item, so buying again is quick.")
                     )
                 }
             }

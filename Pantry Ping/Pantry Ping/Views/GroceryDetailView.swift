@@ -264,7 +264,7 @@ struct GroceryDetailView: View {
                     LabeledContent("Protein", value: NutritionFormat.grams(product.protein))
                     LabeledContent("Fat", value: NutritionFormat.grams(product.fat))
                 }
-                Button("Edit Product", systemImage: "pencil") { sheet = .editProduct }
+                Button("Edit Saved Product", systemImage: "pencil") { sheet = .editProduct }
             }
             Button("Buy Again", systemImage: "arrow.clockwise") {
                 // Make sure a product exists before the sheet appears (older items may lack one).
@@ -373,8 +373,8 @@ struct GroceryDetailView: View {
             }
         } message: { usage in
             Text(usage.reason == .mealPrep
-                 ? "The amount goes back into this package. The meal it was used in keeps its ingredient list."
-                 : "The amount goes back into this package and the entry is removed.")
+                 ? "The amount goes back into this item. The meal it was used in keeps its ingredient list."
+                 : "The amount goes back into this item and the entry is removed.")
         }
     }
 

@@ -134,6 +134,7 @@ struct ProductDraft {
 struct ProductFields: View {
     @Binding var draft: ProductDraft
     @State private var isShowingNutrition: Bool
+    @ScaledMetric(relativeTo: .body) private var servingWidth = 80
     @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     init(draft: Binding<ProductDraft>) {
@@ -144,7 +145,7 @@ struct ProductFields: View {
 
     var body: some View {
         Section {
-            TextField("Product name, e.g. Protein Granola", text: $draft.name)
+            TextField("Item name, e.g. Protein Granola", text: $draft.name)
                 .textInputAutocapitalization(.words)
             Picker("Category", selection: $draft.category) {
                 ForEach(GroceryCategory.allCases) { category in
@@ -153,20 +154,20 @@ struct ProductFields: View {
             }
             ProductPhotoPicker(photoData: $draft.photoData)
         } header: {
-            Text("Product")
+            Text("Item")
         } footer: {
-            Text("The photo is saved with the product, so buying it again reuses it.")
+            Text("The name, photo, and details are saved, so buying it again reuses them.")
         }
 
         Section {
             DisclosureGroup(mode.showsNutrition ? "Serving & Nutrition" : "Serving Size", isExpanded: $isShowingNutrition) {
-                HStack {
+                FormRowLayout {
                     Text("Serving size")
-                    Spacer()
+                } value: {
                     TextField("Optional", text: $draft.servingSizeText)
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: 80)
+                        .frame(maxWidth: servingWidth)
                         .accessibilityLabel("Serving size")
                     Picker("Serving unit", selection: $draft.servingUnit) {
                         ForEach(MeasureUnit.labelUnits) { unit in

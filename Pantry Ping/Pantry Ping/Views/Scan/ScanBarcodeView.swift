@@ -173,7 +173,7 @@ struct ScanBarcodeView: View {
             case .notFound:
                 route = .newProduct(nil, barcode: code)
             case .offline:
-                message = "Couldn't reach the food databases. Check your connection, or add the product by hand."
+                message = "Couldn't reach the food databases. Check your connection, or add the item by hand."
             }
         }
     }

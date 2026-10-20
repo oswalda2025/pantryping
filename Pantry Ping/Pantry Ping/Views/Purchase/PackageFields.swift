@@ -76,9 +76,9 @@ struct PackageFields: View {
 
     var body: some View {
         Section {
-            HStack {
+            FormRowLayout {
                 Text("Package size")
-                Spacer()
+            } value: {
                 TextField("Amount", text: $draft.amountText)
                     .keyboardType(.decimalPad)
                     .multilineTextAlignment(.trailing)
@@ -92,9 +92,9 @@ struct PackageFields: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            HStack {
+            FormRowLayout {
                 Text("Price")
-                Spacer()
+            } value: {
                 Text(Money.symbol)
                     .foregroundStyle(.secondary)
                 TextField("Optional", text: $draft.priceText)

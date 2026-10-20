@@ -80,7 +80,7 @@ struct UseSomeSheet: View {
             Form {
                 if candidates.count > 1 {
                     Section {
-                        Picker("Package", selection: $package) {
+                        Picker("Item", selection: $package) {
                             ForEach(candidates) { candidate in
                                 packageLabel(candidate).tag(candidate)
                             }
@@ -90,7 +90,7 @@ struct UseSomeSheet: View {
                     } header: {
                         Text("Take From")
                     } footer: {
-                        Text("The package that expires first is suggested, but you can choose any.")
+                        Text("The one that expires first is suggested, but you can choose any.")
                     }
                 }
 
@@ -253,7 +253,7 @@ struct UseSomeSheet: View {
             }
             return text
         }
-        return "Nutrition not entered for this product."
+        return "Nutrition not entered for this item."
     }
 
     private func packageLabel(_ candidate: GroceryItem) -> some View {

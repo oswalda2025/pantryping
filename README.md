@@ -4,6 +4,8 @@ A simple iOS app that tells you what food you have, where it is, how much is lef
 
 **Add food → Store it → Track freshness → Get pinged → Use it / Cook it / Freeze it / Toss it**
 
+It has two modes over the same data: **Casual** (quick estimates, no calories) and **Fitness** (exact amounts, nutrition, and a Food Log).
+
 Built with Swift, SwiftUI, and SwiftData. Everything stays on the device: there are no accounts, no servers, and no third-party libraries.
 
 ## Running it
@@ -23,8 +25,8 @@ These four ideas are kept separate:
 | --- | --- | --- |
 | **Saved product** | `Product` | Reusable details for a food, e.g. "Quaker Protein Granola": category, photo, serving size and unit, servings per package, and optional calories, carbs, protein, and fat per serving. |
 | **Purchased package** | `GroceryItem` | One box you bought: purchase date, price, package size, amount remaining, storage location, food state, and use-by date. **Buying again creates a new package** and never touches older ones. |
-| **Usage entry** | `UsageEntry` | An amount taken from a package or meal, with a date and a reason: *Ate*, *Used in meal prep*, or *Other use*. **Only "Ate" counts toward the daily food log.** |
-| **Prepared meal** | `PreparedMeal` + `MealIngredient` | A meal-prep batch with its ingredients, portions and/or cooked weight, storage, dates, and optional nutrition. |
+| **Usage entry** | `UsageEntry` | An amount taken from a package or meal, with a date and a reason: *Ate*, *Used in meal prep*, or *Other use*. **Only "Ate" counts toward the daily food log.** Quick Casual-Mode amounts are flagged `isEstimate`. |
+| **Prepared meal** | `PreparedMeal` + `MealIngredient` | A meal-prep batch with its ingredients, portions and/or cooked weight, storage, dates, and optional nutrition. Each kitchen ingredient links to the exact use that took it (`MealIngredient.usageEntry`), so corrections move only the difference. |
 
 There are also two supporting types:
 - `ShoppingItem`: the shopping list.
@@ -34,23 +36,25 @@ There are also two supporting types:
 
 | Area | Features |
 | --- | --- |
-| **Welcome (first launch)** | Asks your name (optional) and who the app is for: **Student**, **Living alone**, or **Family or household**, with tips tailored to that choice. These are presets on the same app, not separate modes. Both can be changed in Settings. There's no account: everything stays on the phone (see "Not built yet"). |
-| **Kitchen** | Groceries grouped by urgency: **Expired**, **Needs Attention**, **Use Soon**, and **Your Food**. Each row shows how much is left ("279 g · 4.5 servings"). Also has an All / Fridge / Freezer / Pantry filter and search. |
-| **Kitchen swipe actions** | Swipe right for **Use Some** or **Finished**. Swipe left for **Threw Away**, and for **Still Have It** on expired items. |
-| **Adding groceries** | **+** opens your saved products for **Buy Again**, or **New Product** for something new. A new product asks for its name, an optional photo, and optional serving and nutrition details, together with the first package's size, price, dates, and storage. **Buy Again** only asks for the package details and reuses the product's name, photo, serving size, and nutrition. |
-| **Barcode scanning** | **+ → Scan Barcode** uses the iPhone camera (or you can type the number, e.g. in the Simulator). It looks the barcode up in **USDA FoodData Central** first, then **Open Food Facts**, and pre-fills a New Product form with the name, serving size, calories, macros, and package size for you to check. The product remembers its barcode, so scanning it again goes straight to **Buy Again**. Unknown barcodes still open the form, and are recognized next time. Only the barcode number is sent. |
+| **Welcome (first launch)** | Asks your name (optional), who the app is for (**Student**, **Living alone**, or **Family or household**, with a few tips), and **Casual or Fitness** mode. All three can be changed in Settings. There's no account: everything stays on the phone (see "Not built yet"). |
+| **Casual / Fitness Mode** | One setting over the same data. **Casual** hides calories, macros, and the Log tab, and Use Some offers **A little / Half / Most / All of it** (25 / 50 / 75 / 100 % of what's *left*), saved and labeled as estimates. **Fitness** keeps exact amounts, nutrition, and the Food Log. Switching never deletes or changes anything. Existing installs start in Fitness. |
+| **Kitchen** | Items grouped by urgency: **Expired**, **Needs Attention**, **Use Soon**, and **Your Food**. Each row shows how much is left ("279 g · 4.5 servings"). Also has an All / Fridge / Freezer / Pantry filter and search. **Settings** (gear) and **Saved Products** are on the toolbar. |
+| **Kitchen swipe actions** | Swipe right for **Use Some** or **Used Up**. Swipe left for **Thrown Away**, and for **Still Have It** on expired items. An **Undo** banner appears for a few seconds after Used Up or Thrown Away. In Fitness Mode, Used Up with food left asks **"Did you eat the rest?"**. |
+| **Adding items** | **+** opens your saved products for **Buy Again**, or **New Item** for something new. A new item asks for its name, an optional photo, and optional serving and nutrition details, together with the first package's size, price, dates, and storage. **Buy Again** only asks for the package details and reuses the saved product's name, photo, serving size, and nutrition. |
+| **Barcode scanning** | **+ → Scan Barcode** uses the iPhone camera (or you can type the number, e.g. in the Simulator). It looks the barcode up in **USDA FoodData Central** first, then **Open Food Facts**, and pre-fills a New Item form with the name, serving size, calories, macros, and package size for you to check. **A barcode can't tell when you bought something:** after a scan the dates come first, both start empty, and Save waits until you enter a **purchase date or a use-by date** (or both). A missing purchase date is saved as "Not entered", never as today. The product remembers its barcode, so scanning it again goes straight to **Buy Again** (with the same date rule). Unknown barcodes still open the form, and are recognized next time. Only the barcode number is sent. |
 | **Photos** | Pick from your library or take one with the camera (on a real phone). The photo is saved once, with the product. |
 | **Use Some** | Enter the amount as servings or as a measured amount (g, kg, oz, lb, ml, cups, tbsp, pieces). You can't take more than what's left. A preview shows what will remain and the nutrition for that amount. **Use All** takes exactly what's left. When a product has several open packages, the one expiring first is suggested, but you can pick any of them. |
-| **Finished / Threw Away** | The item leaves the kitchen and stops getting reminders. Its history is kept, and you can restore it. |
+| **Used Up / Thrown Away** | The item leaves the kitchen and stops getting reminders (pending and already-delivered ones). Its history is kept, and you can restore it. |
+| **Correct Amount** | On an item's screen. Fixes the **amount left** and/or **package size** when Pantry Ping's number is wrong (e.g. after weighing). It's recorded in History as "Amount corrected: 500 g → 347 g" and is **never** counted as eaten. Zero is allowed (nothing left); negative numbers and impossible conversions (weight ↔ volume) are rejected. |
 | **Fixing mistakes** | In an item's **History**, swipe left on any use (eaten, meal prep, or other) and choose **Undo** to put the amount back. Undoing an "Ate" entry in the Log does the same. |
 | **Food states** | Open, Cook, Freeze, and Thaw. Each is recorded in the package's history, and the original package date is kept. |
 | **Suggested timelines** | A few general-guidance suggestions, **labeled "suggested" everywhere**: in rows, in the detail view, and in reminders. See the food-safety notes below. |
-| **Meals tab** | Create a meal-prep batch from groceries in your kitchen; this takes the right amounts out of the right packages. The ingredient picker lists the soonest-expiring items first and has a search field. You can also add untracked ingredients or enter a meal by hand without macros. Set portions and/or cooked weight. Nutrition is shown per batch, per portion, and per 100 g when there's enough data. **Eat a Portion** reduces what's left and logs what you ate. |
+| **Meals tab** | Create a meal-prep batch from groceries in your kitchen; this takes the right amounts out of the right packages. The ingredient picker lists the soonest-expiring items first and has a search field. You can also add untracked ingredients or enter a meal by hand without macros. Set portions and/or cooked weight. Nutrition is shown per batch, per portion, and per 100 g when there's enough data. **Eat a Portion** reduces what's left and logs what you ate. **Edit** corrects a saved meal: name, ingredients, amounts, yield, nutrition, and details. Only the difference moves (200 g → 150 g of chicken puts 50 g back), every change is checked before anything is applied, and the yield can't drop below what's been eaten. **Undo Meal Prep** puts every ingredient back, but only before any of the meal is eaten. **Deleting a meal never puts ingredients back.** |
 | **Log tab** | Your daily food log, with day-by-day navigation. Totals mark missing values ("520+ kcal (1 not entered)") instead of counting them as zero. Swipe to undo an entry, which puts the amount back where it came from. |
 | **Shopping tab** | Quick-add items; names are matched to saved products. **Buy** opens the purchase form, and the item leaves the list once it's bought. |
-| **History tab** | **Purchases** groups everything by the day you bought it, with package sizes, prices, and daily totals. **Finished** lists items you finished or threw away, with counts and restore. |
-| **Saved Products** | Opens from the Kitchen **⋯** menu. Browse, edit, buy again, or add to the shopping list. Each product shows its packages, past and present. |
-| **Reminders** | One notification a day at 9 AM for groceries and meals with 3, 2, 1, or 0 days left. Settings are in the Kitchen **⋯** menu. |
+| **History tab** | **Purchases** groups everything by the day you bought it, with package sizes, prices, and daily totals (items with no purchase date entered get their own group). **Past Items** lists items you marked Used Up or Thrown Away, with counts and restore. |
+| **Saved Products** | Opens from the Kitchen toolbar. Browse, edit, buy again, or add to the shopping list. Each product shows its items, past and present. |
+| **Reminders** | One notification a day at 9 AM for items and meals with 3, 2, 1, or 0 days left. Each reminder records which item and use-by date it's about: when an item is used up, thrown away, deleted, or re-dated, its pending reminders are rebuilt and **delivered reminders that no longer apply are removed** (a reminder that also mentions other items is quietly rewritten with just those). Other apps' notifications are never touched. Settings are behind the Kitchen **gear**. |
 
 ## Quantity rules
 
@@ -82,9 +86,9 @@ There are also two supporting types:
 ## Decisions and assumptions
 
 - **SwiftData with versioned schemas.**
-  - `SchemaV1` and `SchemaV2` are frozen past shapes, and `SchemaV3` is the current one. V3 adds `barcode` and `nutritionSourceRaw` to products, as an automatic lightweight migration.
+  - `SchemaV1`, `SchemaV2` and `SchemaV3` are frozen past shapes, and `SchemaV4` is the current one (`CurrentSchema`). V3 added `barcode` and `nutritionSourceRaw` to products. V4 adds `GroceryItem.purchaseDateKnown` (existing rows: `true`), `UsageEntry.isEstimate` (existing: `false`), and the link `MealIngredient.usageEntry` (existing meals: none, so their kitchen ingredients can't be amount-corrected). Both are automatic lightweight migrations.
   - `PantryPingMigrationPlan` upgrades old data: each old item becomes a package counted in pieces, items with the same name share one saved product, and a "Bought" history line is added.
-  - A unit test opens a real V1 database file to check this, and it was also checked on an existing simulator install.
+  - Unit tests open real on-disk V1, V2, and V3 database files with the current app and check every model's records and links afterwards.
 - **Every stored property has a default**, relationships are optional, and enums are saved as raw strings that must never be renamed.
 - **If saved data ever can't be opened** (for example, an update with a migration bug, or a full disk), the app doesn't crash and **doesn't touch the file**. It runs on a temporary in-memory database and explains the problem. A fixed update then opens the untouched data normally. Only if the user chooses **Start Fresh** is the file renamed to a backup (never deleted).
 - **The app saves when it leaves the screen**, so nothing is lost if iOS closes it in the background.
@@ -95,7 +99,9 @@ There are also two supporting types:
 - **"Finished" reuses the V1 status value `used`** to stay compatible with existing data.
 - **Money is stored as `Decimal` and always shown in US dollars**, whatever region the phone is set to.
 - **Meal nutrition is only shown for values every ingredient has.** Untracked ingredients mark the total as incomplete.
-- **Deleting a meal doesn't put its ingredients back.** Undoing an individual food-log entry does restore the amount.
+- **Deleting a meal doesn't put its ingredients back:** they were cooked into it, and putting raw ingredients back while cooked portions exist would count the same food twice. A meal recorded by mistake can use **Undo Meal Prep** while nothing has been eaten. Undoing an individual food-log entry does restore the amount.
+- **Changing a product's serving size never changes what's in packages already bought.** Packages counted in servings are first converted to g/ml (with their uses), and the same happens before a product is deleted.
+- **Quick estimates are shares of what's left**, never of the original package, and are always flagged as estimates. Casual-Mode uses are recorded as "Other use", so they never claim to be eaten.
 
 ## Not built yet
 
@@ -103,9 +109,8 @@ There are also two supporting types:
 
 These are deferred, following the roadmap:
 
-- Onboarding presets
 - Configurable reminder time
-- Barcode, receipt, or nutrition-label scanning
+- Receipt or nutrition-label scanning
 - Recipe suggestions
 - Spending insights and roommate cost-splitting
 - Cloud sync
@@ -115,13 +120,14 @@ These are deferred, following the roadmap:
 
 | Kind | What they cover |
 | --- | --- |
-| **Unit tests** (Swift Testing) | Unit conversions; the 310 g → 279 g / 4.5 servings path; exact-to-zero repeated use; fractional servings; invalid, huge, and over-the-limit amounts; separate packages and buying again; missing nutrition; only "Ate" counting in the log; undo; reminders stopping for finished items; suggested labels; guidance rules; meal prep (correct packages, all-or-nothing validation, incomplete nutrition, portions and weight); a real on-disk V1 → V2 migration; and recovery from a corrupted database. |
-| **UI tests** (XCTest, driving the real app) | The granola path end to end; adding a grocery; Save disabled with no name; urgency grouping; Finished → History; Threw Away → History; Freeze; delete; filter and search; shopping list → purchase; meal prep from inventory → eat → log; invalid amounts and missing macros; empty states on every tab; data surviving an app restart. |
+| **Unit tests** (Swift Testing) | Unit conversions; the 310 g → 279 g / 4.5 servings path; exact-to-zero repeated use; fractional servings; invalid, huge, and over-the-limit amounts; separate packages and buying again; missing nutrition; only "Ate" counting in the log; undo; reminders stopping for finished items; suggested labels; guidance rules; meal prep (correct packages, all-or-nothing validation, incomplete nutrition, portions and weight); meal corrections (200 g → 150 g restores 50 g, 150 g → 200 g takes 50 g, repeated edits, over-draws and multi-ingredient failures change nothing, deleting never restores, Undo Meal Prep only before eating); Correct Amount (500 g → 347 g, zero, negatives, impossible units, not logged, survives reopening); the scan date rule (purchase only, use-by only, both, neither); quick estimates; serving-size edits keeping packages; stale delivered reminders (used up, deleted, re-dated, mixed, unrelated, older versions); real on-disk V1, V2, and V3 → V4 migrations; and recovery from a corrupted database. |
+| **UI tests** (XCTest, driving the real app) | The granola path end to end; adding an item; Save disabled with no name; urgency grouping; Used Up → History; Thrown Away → History; Freeze; delete; filter and search; shopping list → purchase; meal prep from inventory → eat → log; invalid amounts and missing macros; empty states on every tab; data surviving an app restart; the scan date rule; Casual Mode estimates; switching modes hides and restores nutrition; mode remembered after restart; Correct Amount not logged; editing a meal ingredient; the Undo banner. |
 
 `ScreenshotTour` is a UI test that only saves screenshots of every screen for design review.
 
 ## Development notes
 
-- **UI tests launch with `-uiTesting`**, which uses an in-memory database, and with `-remindersEnabled NO`.
-- **Any model change** needs a new frozen schema version (`SchemaV4`) and a migration stage, because real data now exists on devices.
+- **UI tests launch with `-uiTesting`**, which uses an in-memory database, with `-remindersEnabled NO`, and with `-appMode fitness` (or `-resetMode` for tests that switch modes in Settings).
+- **Any model change** needs a new frozen schema version (`SchemaV5`), a migration stage, and an on-disk upgrade test, because real data now exists on devices. Point `CurrentSchema` at it.
+- **Progress and decisions** for ongoing work are in `DEVELOPMENT_PROGRESS.md`.
 - **Food-safety wording** lives in `Models/FoodState.swift` and `Logic/StorageGuidance.swift`.

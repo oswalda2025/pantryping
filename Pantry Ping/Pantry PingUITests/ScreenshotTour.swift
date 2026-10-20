@@ -11,11 +11,9 @@ final class ScreenshotTour: PantryPingUITestCase {
         loadSamples()
         keepScreenshot(named: "01 Kitchen")
 
-        tap(app.buttons["More"], until: app.buttons["Saved Products"])
         tap(app.buttons["Saved Products"], until: app.navigationBars["Saved Products"])
         keepScreenshot(named: "02 Saved products")
         app.buttons["Done"].tap()
-        tap(app.buttons["More"], until: app.buttons["Settings"])
         tap(app.buttons["Settings"], until: app.navigationBars["Settings"])
         keepScreenshot(named: "03 Settings")
         app.buttons["Done"].tap()

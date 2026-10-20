@@ -15,11 +15,11 @@ final class PantryPingFlowTests: PantryPingUITestCase {
 
     func testAddGroceryShowsCountdown() {
         openNewProductForm()
-        type("Oat Milk", into: app.textFields["Product name, e.g. Protein Granola"])
+        type("Oat Milk", into: app.textFields["Item name, e.g. Protein Granola"])
         let quickPick = app.buttons["+3 days"]
         scrollTo(quickPick)
         quickPick.tap()
-        app.navigationBars["New Product"].buttons["Save"].tap()
+        app.navigationBars["New Item"].buttons["Save"].tap()
 
         let newRow = row("Oat Milk")
         XCTAssertTrue(newRow.waitForExistence(timeout: 10))
@@ -29,7 +29,7 @@ final class PantryPingFlowTests: PantryPingUITestCase {
 
     func testSaveIsDisabledWithoutAName() {
         openNewProductForm()
-        let save = app.navigationBars["New Product"].buttons["Save"]
+        let save = app.navigationBars["New Item"].buttons["Save"]
         XCTAssertTrue(save.exists)
         XCTAssertFalse(save.isEnabled)
     }
@@ -48,18 +48,18 @@ final class PantryPingFlowTests: PantryPingUITestCase {
         XCTAssertTrue(chicken.label.contains("Frozen 4 days ago"), "Row label was: \(chicken.label)")
     }
 
-    func testFinishedMovesItemToHistory() {
+    func testUsedUpMovesItemToHistory() {
         loadSamples()
-        tap(row("Milk"), until: app.buttons["Finished"])
-        app.buttons["Finished"].tap()
+        tap(row("Milk"), until: app.buttons["Used Up"])
+        app.buttons["Used Up"].tap()
 
         XCTAssertTrue(row("Spinach").waitForExistence(timeout: 5))
         XCTAssertFalse(row("Milk").exists)
 
-        tap(app.buttons["History"].firstMatch, until: app.segmentedControls.buttons["Finished"])
+        tap(app.buttons["History"].firstMatch, until: app.segmentedControls.buttons["Past Items"])
         let historyRow = row("Milk")
-        tap(app.segmentedControls.buttons["Finished"], until: historyRow)
-        XCTAssertTrue(historyRow.label.contains("Finished today"), "History label was: \(historyRow.label)")
+        tap(app.segmentedControls.buttons["Past Items"], until: historyRow)
+        XCTAssertTrue(historyRow.label.contains("Used up today"), "History label was: \(historyRow.label)")
     }
 
     func testFreezeMovesItemToFreezer() {
@@ -79,7 +79,7 @@ final class PantryPingFlowTests: PantryPingUITestCase {
         loadSamples()
         search("Rice")
         tap(row("Rice"), until: app.buttons["Use Some"])
-        let delete = app.buttons["Delete Grocery"]
+        let delete = app.buttons["Delete Item"]
         scrollTo(delete)
         delete.tap()
 

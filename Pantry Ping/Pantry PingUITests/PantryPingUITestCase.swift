@@ -14,7 +14,8 @@ class PantryPingUITestCase: XCTestCase {
         app = XCUIApplication()
         // Empty in-memory database, reminders off so no permission alert interrupts,
         // and onboarding treated as done (OnboardingTests covers it separately).
-        app.launchArguments = ["-uiTesting", "-remindersEnabled", "NO", "-hasCompletedOnboarding", "YES"]
+        // Fitness Mode by default, so a mode left over from another test can't leak in.
+        app.launchArguments = ["-uiTesting", "-remindersEnabled", "NO", "-hasCompletedOnboarding", "YES", "-appMode", "fitness"]
         app.launch()
     }
 
@@ -92,13 +93,13 @@ class PantryPingUITestCase: XCTestCase {
     }
 
     func loadSamples() {
-        tap(app.buttons["Try Sample Groceries"], until: row("Milk"))
+        tap(app.buttons["Try Sample Items"], until: row("Milk"))
     }
 
     // Opens "+" → New Product.
     func openNewProductForm() {
-        tap(app.buttons["Add Grocery"].firstMatch, until: app.buttons["New Product"])
-        tap(app.buttons["New Product"], until: app.textFields["Product name, e.g. Protein Granola"])
+        tap(app.buttons["Add Item"].firstMatch, until: app.buttons["New Item"])
+        tap(app.buttons["New Item"], until: app.textFields["Item name, e.g. Protein Granola"])
     }
 
     // A menu-style picker, found by its label (which reads "Unit, servings").

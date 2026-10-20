@@ -85,7 +85,7 @@ struct SettingsView: View {
 
                 // Developer-only: in the real app this would mix fake groceries (and Food Log
                 // entries) into real data with no easy way to remove them. New users still get
-                // "Try Sample Groceries" on the empty Kitchen screen.
+                // "Try Sample Items" on the empty Kitchen screen.
                 #if DEBUG
                 Section {
                     Button("Add Sample Items") {

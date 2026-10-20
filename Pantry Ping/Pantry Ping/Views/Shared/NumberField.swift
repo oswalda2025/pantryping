@@ -67,20 +67,42 @@ struct NumberField: View {
     @Binding var text: String
     var placeholder = "Optional"
     var suffix: String?
+    // Grows with the text size, so what's typed isn't cut off.
+    @ScaledMetric(relativeTo: .body) private var fieldWidth = 110
 
     var body: some View {
-        HStack {
+        FormRowLayout {
             Text(title)
-            Spacer()
+        } value: {
             TextField(placeholder, text: $text)
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
-                .frame(maxWidth: 110)
+                .frame(maxWidth: fieldWidth)
                 .accessibilityLabel(title)
             if let suffix {
                 Text(suffix)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+// A form row with a label on the left and its field on the right — or, at the largest
+// accessibility text sizes where both can't fit on one line, the label above the field.
+// `AnyLayout` switches between the two without rebuilding the field (so typing isn't lost).
+struct FormRowLayout<Label: View, Value: View>: View {
+    @ViewBuilder let label: Label
+    @ViewBuilder let value: Value
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout())
+        layout {
+            label
+            if !typeSize.isAccessibilitySize { Spacer() }
+            HStack { value }
         }
     }
 }

@@ -226,7 +226,7 @@ struct BuyAgainView: View {
             Section {
                 ProductSummaryRow(product: product)
             } footer: {
-                Text("Reusing this product's saved details. Edit the product to change them.")
+                Text("Reusing this saved product's details. Edit the saved product to change them.")
             }
 
             if package.requiresADate {
@@ -346,7 +346,7 @@ struct AddGroceryView: View {
                     NavigationLink {
                         NewGroceryView(prefillName: searchText) { _ in dismiss() }
                     } label: {
-                        Label("New Product", systemImage: "plus.circle.fill")
+                        Label("New Item", systemImage: "plus.circle.fill")
                     }
                 }
                 if !matchingProducts.isEmpty {
@@ -361,7 +361,7 @@ struct AddGroceryView: View {
                     }
                 }
             }
-            .navigationTitle("Add Groceries")
+            .navigationTitle("Add Item")
             .navigationBarTitleDisplayMode(.inline)
             .keyboardDoneButton()
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search saved products")

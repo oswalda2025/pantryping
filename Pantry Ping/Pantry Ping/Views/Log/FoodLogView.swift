@@ -68,7 +68,7 @@ struct FoodLogView: View {
                     } header: {
                         Text("Eaten")
                     } footer: {
-                        Text("Swipe left to undo an entry. The amount goes back to its package or meal, if it still exists.")
+                        Text("Swipe left to undo an entry. The amount goes back to its item or meal, if it still exists.")
                     }
                 }
             }

@@ -449,7 +449,7 @@ struct IngredientAmountSheet: View {
     init(draft: IngredientDraft, onSave: @escaping (Double) -> Void) {
         self.draft = draft
         self.onSave = onSave
-        _amountText = State(initialValue: NumberInput.text(draft.amount))
+        _amountText = State(initialValue: "")
     }
 
     private var amount: Double? {
@@ -468,7 +468,8 @@ struct IngredientAmountSheet: View {
             Form {
                 Section {
                     HStack {
-                        TextField("Amount", text: $amountText)
+                        // Starts empty with the current amount as the hint, so typing replaces it.
+                        TextField(NumberInput.text(draft.amount), text: $amountText)
                             .keyboardType(.decimalPad)
                             .accessibilityLabel("Amount")
                         Text(draft.unit.label(for: 2))
@@ -477,10 +478,13 @@ struct IngredientAmountSheet: View {
                 } header: {
                     Text(draft.package?.displayName ?? draft.name)
                 } footer: {
-                    if !amountText.isEmpty && amount == nil {
-                        Text("Enter an amount greater than zero.").foregroundStyle(.red)
-                    } else if let limitText {
-                        Text("Up to \(limitText) — what's left in your kitchen plus what this meal already used.")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Now \(Quantity.text(draft.amount, unit: draft.unit)).")
+                        if !amountText.isEmpty && amount == nil {
+                            Text("Enter an amount greater than zero.").foregroundStyle(.red)
+                        } else if let limitText {
+                            Text("Up to \(limitText) — what's left in your kitchen plus what this meal already used.")
+                        }
                     }
                 }
             }
