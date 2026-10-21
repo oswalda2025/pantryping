@@ -100,7 +100,7 @@ struct UseSomeSheet: View {
 
                 if !usesEstimate {
                     Section {
-                        HStack {
+                        AdaptiveStack {
                             TextField("Amount", text: $amountText)
                                 .keyboardType(.decimalPad)
                                 .accessibilityLabel("Amount")

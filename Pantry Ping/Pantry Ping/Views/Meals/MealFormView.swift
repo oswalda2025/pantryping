@@ -91,7 +91,7 @@ struct MealFormView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Meal name, e.g. Chicken Rice Bowls", text: $name)
+                    TextField("Meal name, e.g. Chicken Rice Bowls", text: $name, axis: .vertical)
                         .textInputAutocapitalization(.sentences)
                 }
 
@@ -387,7 +387,7 @@ struct IngredientPickerSheet: View {
                 }
 
                 Section {
-                    HStack {
+                    AdaptiveStack {
                         TextField("Amount", text: $amountText)
                             .keyboardType(.decimalPad)
                             .accessibilityLabel("Amount")
@@ -467,7 +467,7 @@ struct IngredientAmountSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack {
+                    AdaptiveStack {
                         // Starts empty with the current amount as the hint, so typing replaces it.
                         TextField(NumberInput.text(draft.amount), text: $amountText)
                             .keyboardType(.decimalPad)

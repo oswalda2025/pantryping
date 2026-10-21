@@ -50,7 +50,7 @@ struct EatPortionSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack {
+                    AdaptiveStack {
                         TextField("Amount", text: $amountText)
                             .keyboardType(.decimalPad)
                             .accessibilityLabel("Amount")

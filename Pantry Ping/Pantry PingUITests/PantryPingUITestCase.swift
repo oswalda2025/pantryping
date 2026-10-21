@@ -80,6 +80,8 @@ class PantryPingUITestCase: XCTestCase {
     // Search narrows the list so the row is on screen.
     func search(_ text: String) {
         let field = app.searchFields.firstMatch
+        // The search bar hides when a long list is scrolled (e.g. at large text sizes).
+        if !field.waitForExistence(timeout: 2) { app.swipeDown() }
         tap(field, until: app.keyboards.firstMatch)
         field.typeText(text)
     }
@@ -92,8 +94,9 @@ class PantryPingUITestCase: XCTestCase {
         add(attachment)
     }
 
+    // Waits for the first sample row: at the largest text sizes, later ones start off screen.
     func loadSamples() {
-        tap(app.buttons["Try Sample Items"], until: row("Milk"))
+        tap(app.buttons["Try Sample Items"], until: row("Strawberries"))
     }
 
     // Opens "+" → New Product.

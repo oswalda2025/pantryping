@@ -87,6 +87,20 @@ struct NumberField: View {
     }
 }
 
+// Side by side normally (e.g. an amount field and its unit picker); one above the other at
+// the largest accessibility text sizes, so the field isn't squeezed to nothing.
+struct AdaptiveStack<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout())
+        layout { content }
+    }
+}
+
 // A form row with a label on the left and its field on the right — or, at the largest
 // accessibility text sizes where both can't fit on one line, the label above the field.
 // `AnyLayout` switches between the two without rebuilding the field (so typing isn't lost).

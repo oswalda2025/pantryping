@@ -76,9 +76,9 @@ struct CorrectAmountSheet: View {
                 }
 
                 Section {
-                    HStack {
+                    FormRowLayout {
                         Text("Actually left")
-                        Spacer()
+                    } value: {
                         TextField(Quantity.number(Quantity.value(item.remainingAmountMilli), maxFractionDigits: 2), text: $amountText)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
@@ -86,9 +86,9 @@ struct CorrectAmountSheet: View {
                             .accessibilityLabel("Actually left")
                         unitPicker
                     }
-                    HStack {
+                    FormRowLayout {
                         Text("Package size")
-                        Spacer()
+                    } value: {
                         TextField("Unchanged", text: $sizeText)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)

@@ -89,34 +89,63 @@ struct MealsView: View {
 struct MealRow: View {
     let meal: PreparedMeal
     @Environment(\.now) private var now
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let status = meal.expirationStatus(now: now)
-        HStack(spacing: 12) {
-            Image(systemName: meal.status == .active ? status.systemImage : "checkmark.circle")
-                .font(.title3)
-                .foregroundStyle(meal.status == .active ? status.tint : .secondary)
-                .frame(width: 28)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(meal.name)
-                    .font(.body.weight(.medium))
-                Text(meal.status == .active
-                     ? "\(meal.storageLocation.displayName) · \(meal.remainingText) left"
-                     : meal.status.displayName)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            if meal.status == .active {
-                Text(meal.freshnessText(now: now))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(status == .expired ? .red : status == .urgent ? .orange : .secondary)
-                    .multilineTextAlignment(.trailing)
+        Group {
+            if typeSize.isAccessibilitySize {
+                // Stacked at the largest text sizes, like the Kitchen rows.
+                VStack(alignment: .leading, spacing: 4) {
+                    details
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        icon(status)
+                        countdown(status)
+                    }
+                }
+            } else {
+                HStack(spacing: 12) {
+                    icon(status)
+                        .frame(width: 28)
+                    details
+                    Spacer(minLength: 8)
+                    countdown(status)
+                        .multilineTextAlignment(.trailing)
+                }
             }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(meal.name)
+                .font(.body.weight(.medium))
+            Text(meal.status == .active
+                 ? "\(meal.storageLocation.displayName) · \(meal.remainingText) left"
+                 : meal.status.displayName)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                // Wrap rather than cut off at large text sizes.
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func icon(_ status: ExpirationStatus) -> some View {
+        Image(systemName: meal.status == .active ? status.systemImage : "checkmark.circle")
+            .font(.title3)
+            .foregroundStyle(meal.status == .active ? status.tint : .secondary)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func countdown(_ status: ExpirationStatus) -> some View {
+        if meal.status == .active {
+            FreshnessText(text: meal.freshnessText(now: now))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(status == .expired ? .red : status == .urgent ? .orange : .secondary)
+        }
     }
 }
 
