@@ -9,7 +9,7 @@ Read this first when resuming. It records where development stands, what was dec
 | **Branch** | `dev/v4-modes-meals`, created from `main` @ `ee3affb`. **Not pushed, not merged.** |
 | **Database** | SchemaV4 (lightweight from V3). On-disk upgrade tests cover V1, V2 and V3 → V4. |
 | **Milestones 0–7** | Done (see the table below). |
-| **Milestone 8** | Regression testing and release checks are in progress. Waiting on the owner's iPhone checks. |
+| **Milestone 8** | Done on the simulator: full suite green in one clean run, 0 warnings, 0 analyzer issues, dark mode and largest text checked. Waiting on the owner's iPhone checks before merging. |
 | **Governing documents** | `../Constitution/Pantry-Ping-Constitution copy.pdf` (v1.0; needs amending, see Known issues) and `README.md`. |
 
 ## Owner decisions (confirmed 2026-10-20)
@@ -45,9 +45,9 @@ Read this first when resuming. It records where development stands, what was dec
 | 3 Casual / Fitness modes | ✅ unit + UI tests |
 | 4 Meal editing, Undo Meal Prep, deletion policy | ✅ unit + UI tests |
 | 5 Correct Amount, serving-size pinning | ✅ unit + UI tests |
-| 6 UI/UX: Settings gear, wording, Undo banner, large-text rows, scrolling welcome | ✅ UI-tested in light mode. Dark mode and the largest text sizes haven't been checked visually yet. |
+| 6 UI/UX: Settings gear, wording, Undo banner, large-text rows, scrolling welcome | ✅ Screenshot tour reviewed in dark mode (no issues) and at the largest accessibility text size (layouts fixed in `d71d62e`). |
 | 7 Reminder cleanup, "Past date" / "Best quality" wording | ✅ planning and cleanup unit-tested; delivery is device-only |
-| 8 Regression run, analyzer, docs, release checks | in progress |
+| 8 Regression run, analyzer, docs, release checks | ✅ on the simulator |
 
 ## Test results
 
@@ -56,7 +56,8 @@ Read this first when resuming. It records where development stands, what was dec
 | Baseline `ee3affb` | Unit 84/84 · UI 19/20 (helper flake, since fixed) |
 | `b9ae59d` clean build + analyzer (`ea65549`) | 0 warnings · 0 analyzer issues |
 | `b9ae59d` unit tests | **123/123** |
-| `b9ae59d` full UI suite (27 tests, sequential) | **26/27** in one run. `PersistenceTests` failed with a simulator accessibility error on relaunch (`kAXErrorServerNotFound`); re-run on its own it **passed 2/2**. |
+| `b9ae59d` full UI suite (27 tests, sequential) | 26/27; `PersistenceTests` hit a simulator accessibility error on relaunch and passed 2/2 on re-run. |
+| **`d71d62e` clean build + full suite** | **Unit 123/123 · UI 27/27 in one run · 0 compiler warnings · 0 analyzer issues** |
 
 ## Owner's iPhone checks
 
@@ -69,7 +70,8 @@ Read this first when resuming. It records where development stands, what was dec
 
 ## Known issues / not done
 
-- Visual check of every screen in **dark mode** and at the **largest accessibility text sizes**.
+- At the largest accessibility text size, the Kitchen's large title overlaps its toolbar buttons and the Settings "Set up for" picker truncates its value. Both are standard iOS controls; left as is.
+- The UI-test launch arguments (`-uiTesting`, `-stubFoodLookup`, …) are still compiled into release builds (AUD-36). iOS users can't pass launch arguments, so this is harmless.
 - **AUD-34:** the household type still only changes onboarding tips.
 - **AUD-35, AUD-36:** low-priority tech debt.
 - The **constitution PDF** still describes SchemaV3, the old wording, and open D1–D5/D7. It needs amending by the owner.
@@ -80,10 +82,12 @@ Read this first when resuming. It records where development stands, what was dec
 - `c055e8b` Modes, meal editing, Correct Amount, undo banner, reminder cleanup
 - `ea65549` Wording, undo-banner fix, large-text rows, UI tests
 - `b9ae59d` iPhone-only portrait, "Past date" wording, Open Food Facts by default
+- `b3bba8a` README and progress notes
+- `d71d62e` Largest-text-size layouts, row countdown line breaks, extended screenshot tour
 
 ## Next action
 
-Once the full UI suite passes in one run, the owner does the iPhone checks (upgrade over existing data, Casual Mode). Then merge into `main`. See the merge plan below.
+The owner does the iPhone checks: reminders, then either upgrading existing data or clearing it, then Casual Mode. Then merge into `main` using the plan below. Overnight report: `../Pantry-Ping-Overnight-Report.pdf`.
 
 ## Merge plan (recommended)
 
