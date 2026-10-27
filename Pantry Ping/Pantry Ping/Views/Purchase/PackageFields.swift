@@ -17,6 +17,8 @@ struct PackageDraft {
     var useByDate = Date.now
     var storageLocation: StorageLocation
     var notes = ""
+    // How many identical packages were bought; each is tracked on its own.
+    var count = 1
     // True after a barcode scan. A barcode can't tell when this was bought or when it
     // expires, so both dates start empty and at least one must be entered before saving.
     var requiresADate = false
@@ -92,8 +94,12 @@ struct PackageFields: View {
                 .labelsHidden()
                 .fixedSize()
             }
+            Stepper(value: $draft.count, in: 1...Product.maxPackagesPerPurchase) {
+                LabeledContent("How many", value: "\(draft.count)")
+            }
+            .accessibilityValue("\(draft.count)")
             FormRowLayout {
-                Text("Price")
+                Text(draft.count > 1 ? "Price each" : "Price")
             } value: {
                 Text(Money.symbol)
                     .foregroundStyle(.secondary)
@@ -105,6 +111,10 @@ struct PackageFields: View {
             }
         } header: {
             Text("This Purchase")
+        } footer: {
+            if draft.count > 1 {
+                Text("Adds \(draft.count) separate items, each with its own amount left, dates, and reminders.")
+            }
         }
 
         if showsDates {
@@ -129,7 +139,6 @@ struct PackageFields: View {
 // footer explains that one of them is needed.
 struct PackageDateFields: View {
     @Binding var draft: PackageDraft
-    @Environment(\.now) private var now
 
     var body: some View {
         Section {
@@ -145,14 +154,7 @@ struct PackageDateFields: View {
             if draft.hasUseByDate {
                 DatePicker("Use by", selection: $draft.useByDate, displayedComponents: .date)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    quickPick("Today", days: 0)
-                    quickPick("+3 days", days: 3)
-                    quickPick("+1 week", days: 7)
-                    quickPick("+2 weeks", days: 14)
-                }
-            }
+            UseByShortcuts(date: $draft.useByDate, hasDate: $draft.hasUseByDate)
         } header: {
             Text("Dates")
         } footer: {
@@ -173,18 +175,32 @@ struct PackageDateFields: View {
         } else if draft.requiresADate && !draft.hasPurchaseDate {
             Text("The purchase date will be saved as “not entered”.")
         } else {
-            Text("Use the date on the package. Leave it off for things like rice or canned goods.")
+            Text("Use the date on the package. For long-lasting packaged food, “1 month+” or “3 months+” keeps it at the bottom of your list without early reminders.")
         }
     }
+}
 
-    private func quickPick(_ title: String, days: Int) -> some View {
-        Button(title) {
-            withAnimation {
-                draft.useByDate = Calendar.current.date(byAdding: .day, value: days, to: now) ?? now
-                draft.hasUseByDate = true
+// A row of one-tap use-by dates (see `UseByShortcut`), shared by every date form.
+// Tapping one turns the use-by date on and sets it; the date picker shows the exact day.
+struct UseByShortcuts: View {
+    @Binding var date: Date
+    @Binding var hasDate: Bool
+    @Environment(\.now) private var now
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+                ForEach(UseByShortcut.allCases) { shortcut in
+                    Button(shortcut.title) {
+                        withAnimation {
+                            date = shortcut.date(from: now)
+                            hasDate = true
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
     }
 }

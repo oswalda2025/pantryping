@@ -173,7 +173,8 @@ struct NewGroceryView: View {
         let newProduct = Product(name: product.trimmedName, category: product.category)
         product.apply(to: newProduct)
         do {
-            let newPackage = try newProduct.makePackage(
+            let newPackages = try newProduct.makePackages(
+                count: package.count,
                 amount: package.amount ?? 1,
                 unit: package.unit,
                 purchaseDate: package.confirmedPurchaseDate,
@@ -184,9 +185,9 @@ struct NewGroceryView: View {
             )
             isSaving = true
             modelContext.insert(newProduct)
-            modelContext.insert(newPackage)
+            newPackages.forEach(modelContext.insert)
             PackageDraft.rememberLocation(package.storageLocation)
-            onSaved(newPackage)
+            if let first = newPackages.first { onSaved(first) }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -267,7 +268,8 @@ struct BuyAgainView: View {
             return
         }
         do {
-            let newPackage = try product.makePackage(
+            let newPackages = try product.makePackages(
+                count: package.count,
                 amount: package.amount ?? 1,
                 unit: package.unit,
                 purchaseDate: package.confirmedPurchaseDate,
@@ -280,9 +282,9 @@ struct BuyAgainView: View {
             if product.barcode == nil, let barcode, !barcode.isEmpty {
                 product.barcode = barcode
             }
-            modelContext.insert(newPackage)
+            newPackages.forEach(modelContext.insert)
             PackageDraft.rememberLocation(package.storageLocation)
-            onSaved(newPackage)
+            if let first = newPackages.first { onSaved(first) }
         } catch {
             errorMessage = error.localizedDescription
         }

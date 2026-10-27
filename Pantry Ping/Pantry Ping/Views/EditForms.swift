@@ -54,6 +54,7 @@ struct EditPackageView: View {
                     if hasUseByDate {
                         DatePicker("Date", selection: $useByDate, displayedComponents: .date)
                     }
+                    UseByShortcuts(date: $useByDate, hasDate: $hasUseByDate)
                 } header: {
                     Text("Use By")
                 } footer: {

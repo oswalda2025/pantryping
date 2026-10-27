@@ -27,6 +27,27 @@ final class PantryPingFlowTests: PantryPingUITestCase {
         XCTAssertTrue(app.staticTexts["Use Soon"].exists)
     }
 
+    // "How many" makes separate items; "3 months+" puts them at the bottom, in Your Food.
+    func testBuyingTwoOfTheSameItemMakesTwoSeparateItems() {
+        openNewProductForm()
+        type("Black Beans", into: app.textFields["Item name, e.g. Protein Granola"])
+        let stepper = app.steppers.firstMatch
+        scrollTo(stepper)
+        stepper.buttons["Increment"].tap()
+        XCTAssertTrue(element(containing: "Adds 2 separate items").waitForExistence(timeout: 5))
+        let longShelfLife = app.buttons["3 months+"]
+        scrollTo(longShelfLife)
+        longShelfLife.tap()
+        keepScreenshot(named: "New item, two cans")
+        app.navigationBars["New Item"].buttons["Save"].tap()
+
+        let cans = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Black Beans"))
+        XCTAssertTrue(cans.element(boundBy: 1).waitForExistence(timeout: 10), "Two separate items")
+        XCTAssertEqual(cans.count, 2)
+        XCTAssertTrue(app.staticTexts["Your Food"].exists)
+        XCTAssertTrue(cans.firstMatch.label.contains("days left"), "Row label was: \(cans.firstMatch.label)")
+    }
+
     func testSaveIsDisabledWithoutAName() {
         openNewProductForm()
         let save = app.navigationBars["New Item"].buttons["Save"]

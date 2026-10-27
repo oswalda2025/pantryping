@@ -68,6 +68,15 @@ Read this first when resuming. It records where development stands, what was dec
 | Install this build over existing data: items, meals and log intact (V3 → V4 upgrade) | after the changes above |
 | Casual Mode feels right in daily use | after the changes above |
 
+## Owner requests (2026-10-27)
+
+| Request | What was built |
+| --- | --- |
+| Bigger, centered Add button | `AddItemButton`: 60 pt (scales with text up to 76 pt), accent fill, light ring and shadow for dark mode, VoiceOver label + large-content viewer. It's a bottom safe-area inset on the Kitchen, so the list scrolls clear of it and the Undo banner sits above it. The toolbar "+" and the empty-state "Add Item" button are gone (one way to add). |
+| Flashlight while scanning | `Torch` (AVCaptureDevice torch) with a top-right toggle on the camera view. Shown only when a torch is available, disabled while looking up or when the next screen is open, and off when the scanner pauses or closes. Failures return "off" and never throw. |
+| Quantity when adding | "How many" stepper (1–20) on New Item / Buy Again, including after a scan. `Product.makePackages(count:)` makes N independent packages through `makePackage`, all validated before any are created. |
+| Long-shelf-life dates | `UseByShortcut`: Today, +3 days, +1 week, +2 weeks, 1 month+, 3 months+ (calendar months). These are entered dates, never "suggested". Shared by the add forms and Edit. |
+
 ## Known issues / not done
 
 - At the largest accessibility text size, the Kitchen's large title overlaps its toolbar buttons and the Settings "Set up for" picker truncates its value. Both are standard iOS controls; left as is.

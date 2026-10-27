@@ -27,6 +27,8 @@ struct ScanBarcodeView: View {
     @State private var route: Route?
     @State private var message: String?
     @State private var camera = CameraState.checking
+    // The flashlight, for scanning in a dark cupboard. Only offered while the camera runs.
+    @State private var isTorchOn = false
 
     // The live scanner needs camera permission. VisionKit reports it as unavailable until
     // access is granted, so the app asks first and then checks again.
@@ -53,6 +55,9 @@ struct ScanBarcodeView: View {
                         .listRowInsets(EdgeInsets())
                         .overlay {
                             if isLookingUp { lookupOverlay }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            torchButton
                         }
                 } footer: {
                     Text("Point the camera at the barcode on the package.")
@@ -113,7 +118,14 @@ struct ScanBarcodeView: View {
                 NewGroceryView(lookup: lookup, barcode: barcode, onSaved: onSaved)
             }
         }
-        .onDisappear { lookupTask?.cancel() }
+        .onDisappear {
+            lookupTask?.cancel()
+            setTorch(false)
+        }
+        // The scanner pauses while the next screen is showing; the light goes off with it.
+        .onChange(of: route) { _, newRoute in
+            if newRoute != nil { setTorch(false) }
+        }
         .task { camera = await Self.checkCamera() }
     }
 
@@ -129,6 +141,30 @@ struct ScanBarcodeView: View {
         default:
             return .denied
         }
+    }
+
+    // Shown only when this iPhone has a flashlight; usable only while the camera is scanning.
+    @ViewBuilder
+    private var torchButton: some View {
+        if Torch.isAvailable {
+            Button(isTorchOn ? "Turn Off Flashlight" : "Turn On Flashlight",
+                   systemImage: isTorchOn ? "flashlight.on.fill" : "flashlight.off.fill") {
+                setTorch(!isTorchOn)
+            }
+            .labelStyle(.iconOnly)
+            .font(.title3)
+            .foregroundStyle(isTorchOn ? Color.yellow : Color.white)
+            .frame(width: 44, height: 44)
+            .background(.black.opacity(0.45), in: Circle())
+            .padding(10)
+            .disabled(route != nil || isLookingUp)
+            .accessibilityValue(isTorchOn ? "On" : "Off")
+        }
+    }
+
+    private func setTorch(_ on: Bool) {
+        // Only claims "on" when the hardware actually turned on.
+        isTorchOn = Torch.set(on) && on
     }
 
     private var lookupOverlay: some View {
@@ -177,6 +213,37 @@ struct ScanBarcodeView: View {
             case .offline:
                 message = "Couldn't reach the food databases. Check your connection, or add the item by hand."
             }
+        }
+    }
+}
+
+// The camera's flashlight ("torch"). The scanner owns the camera session, but the torch is
+// a setting on the camera itself, so it can be switched while the scanner runs.
+// Every failure (no torch, no camera, the Simulator, the camera busy) just means "off" —
+// it never throws or crashes.
+enum Torch {
+    private static var camera: AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+    }
+
+    // True when there's a flashlight that can be used right now.
+    static var isAvailable: Bool {
+        guard let camera else { return false }
+        return camera.hasTorch && camera.isTorchAvailable
+    }
+
+    // Turns the light on or off. Returns whether the change took effect.
+    @discardableResult
+    static func set(_ on: Bool) -> Bool {
+        guard let camera, camera.hasTorch, camera.isTorchModeSupported(on ? .on : .off) else { return false }
+        if on && !camera.isTorchAvailable { return false }   // e.g. overheated
+        do {
+            try camera.lockForConfiguration()
+            defer { camera.unlockForConfiguration() }
+            camera.torchMode = on ? .on : .off
+            return true
+        } catch {
+            return false
         }
     }
 }

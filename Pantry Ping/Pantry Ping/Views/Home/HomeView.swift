@@ -87,12 +87,9 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Saved Products", systemImage: "square.grid.2x2") { isShowingProducts = true }
                 }
-                // Settings is one obvious tap away, next to Add.
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                // Settings is one obvious tap away. Adding an item is the big button below.
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
-                    Button("Add Item", systemImage: "plus") {
-                        isShowingAddForm = true
-                    }
                 }
             }
             // Tells the NavigationStack which screen to show for a tapped GroceryItem.
@@ -104,7 +101,15 @@ struct HomeView: View {
             .usedUpQuestion(for: $itemToFinish) { notice in
                 withAnimation { undoNotice = notice }
             }
+            // The banner sits above the Add button: it's attached to the list, whose safe
+            // area the button's inset below shrinks.
             .undoBanner($undoNotice)
+            // The primary action, centered at the bottom. As a safe-area inset (not an
+            // overlay) the list can scroll its last row clear of it.
+            .safeAreaInset(edge: .bottom) {
+                AddItemButton { isShowingAddForm = true }
+                    .padding(.bottom, 8)
+            }
             .sheet(isPresented: $isShowingAddForm) {
                 AddGroceryView()
             }
@@ -173,10 +178,9 @@ struct HomeView: View {
             ContentUnavailableView {
                 Label("Your kitchen is empty", systemImage: "refrigerator")
             } description: {
-                Text("Add what you bought and Pantry Ping will tell you what to use first.")
+                // The big + button below is the way to add; one button, not two.
+                Text("Tap + to add what you bought, and Pantry Ping will tell you what to use first.")
             } actions: {
-                Button("Add Item") { isShowingAddForm = true }
-                    .buttonStyle(.borderedProminent)
                 Button("Try Sample Items") {
                     SampleData.insertSampleGroceries(into: modelContext, now: now)
                 }

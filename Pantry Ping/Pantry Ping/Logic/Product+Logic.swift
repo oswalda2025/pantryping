@@ -99,6 +99,30 @@ extension Product {
         }
     }
 
+    // The most packages one purchase can add at once (e.g. "3 cans of beans").
+    static let maxPackagesPerPurchase = 20
+
+    // Buying several of the same thing: `count` separate packages of this product, each with
+    // its own amount left, dates, history, and reminders. All are checked before any is made.
+    func makePackages(
+        count: Int,
+        amount: Double,
+        unit: MeasureUnit,
+        purchaseDate: Date?,
+        price: Decimal?,
+        expirationDate: Date?,
+        expirationSource: ExpirationSource = .entered,
+        storageLocation: StorageLocation,
+        notes: String = ""
+    ) throws -> [GroceryItem] {
+        guard (1...Self.maxPackagesPerPurchase).contains(count) else { throw InventoryError.invalidAmount }
+        return try (0..<count).map { _ in
+            try makePackage(amount: amount, unit: unit, purchaseDate: purchaseDate, price: price,
+                            expirationDate: expirationDate, expirationSource: expirationSource,
+                            storageLocation: storageLocation, notes: notes)
+        }
+    }
+
     // Buying again always creates a NEW package; older packages are never changed.
     // `throws` means this can fail (e.g. an amount with no known conversion) — callers use `try`.
     // A nil `purchaseDate` means the user didn't say when it was bought (e.g. after a scan):
