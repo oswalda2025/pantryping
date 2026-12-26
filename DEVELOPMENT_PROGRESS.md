@@ -63,7 +63,7 @@ Read this first when resuming. It records where development stands, what was dec
 
 | Check | Status |
 | --- | --- |
-| Camera scanning after a fresh install | ✅ owner confirmed it works, before the 2026-12-26 camera change; check again |
+| Camera scanning after a fresh install | ✅ owner confirmed the permission request on a fresh install, 2026-12-26 |
 | 9 AM reminder arrives; marking that item Used Up removes it from Notification Center | owner will check tomorrow |
 | Install this build over existing data: items, meals and log intact (V3 → V4 upgrade) | after the changes above |
 | Casual Mode feels right in daily use | after the changes above |
@@ -73,7 +73,7 @@ Read this first when resuming. It records where development stands, what was dec
 | Request | What was built |
 | --- | --- |
 | Bigger, centered Add button | `AddItemButton`: 60 pt (scales with text up to 76 pt), accent fill, light ring and shadow for dark mode, VoiceOver label + large-content viewer. It's a bottom safe-area inset on the Kitchen, so the list scrolls clear of it and the Undo banner sits above it. The toolbar "+" and the empty-state "Add Item" button are gone (one way to add). |
-| Flashlight while scanning | `Torch` (AVCaptureDevice torch) with a top-right toggle on the camera view. Shown only when a torch is available, disabled while looking up or when the next screen is open, and off when the scanner pauses or closes. Failures return "off" and never throw. |
+| Flashlight while scanning | `Torch` (AVCaptureDevice torch) with a top-right toggle on the camera view. Shown only when a torch is available, disabled while looking up or when the next screen is open, and off when the scanner pauses or closes. Failures return "off" and never throw. **It must be switched on the scanner's own camera** (`ScannerLink`): using another back camera lights up but stops the scanner's picture (seen on an iPhone 17, iOS 27.2.1). |
 | Quantity when adding | "How many" stepper (1–20) on New Item / Buy Again, including after a scan. `Product.makePackages(count:)` makes N independent packages through `makePackage`, all validated before any are created. |
 | Long-shelf-life dates | `UseByShortcut`: Today, +3 days, +1 week, +2 weeks, 1 month+, 3 months+ (calendar months). These are entered dates, never "suggested". Shared by the add forms and Edit. |
 
@@ -89,7 +89,7 @@ Read this first when resuming. It records where development stands, what was dec
 | Samples | "Try Sample Items" opens a separate in-memory kitchen (`SampleKitchen`). Real food and history are never touched. Settings are shared. |
 | Camera | "Camera access is off" only appears when access was refused. |
 
-Test totals: **unit 278/278** (default region and German) · **UI 55/55 in one run** · Release build succeeds, 0 compiler warnings. The camera permission request still needs a fresh-install check on an iPhone.
+Test totals: **unit 278/278** (default region and German) · **UI 55/55 in one run** · Release build succeeds, 0 compiler warnings. The owner confirmed the camera permission request on a fresh iPhone install (2026-12-26).
 
 ## Known issues / not done
 
@@ -113,7 +113,7 @@ Test totals: **unit 278/278** (default region and German) · **UI 55/55 in one r
 
 ## Next action
 
-The owner does the iPhone checks on the `fix/p1-high-priority` build: camera permission and scanning (changed since the last check), reminders, then either upgrading existing data or clearing it, then Casual Mode. Then merge into `main` using the plan below, which was written for `dev/v4-modes-meals`; the P0 and P1 branches sit on top of it. Overnight report: `../Pantry-Ping-Overnight-Report.pdf`.
+The owner does the iPhone checks on the `fix/p1-high-priority` build: reminders, then either upgrading existing data or clearing it, then Casual Mode. Then merge into `main` using the plan below, which was written for `dev/v4-modes-meals`; the P0 and P1 branches sit on top of it. Overnight report: `../Pantry-Ping-Overnight-Report.pdf`.
 
 ## Merge plan (recommended)
 

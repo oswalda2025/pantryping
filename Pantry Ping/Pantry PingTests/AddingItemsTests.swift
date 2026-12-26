@@ -6,6 +6,7 @@
 //  and the scanner's flashlight never failing loudly.
 //
 
+import AVFoundation
 import Foundation
 import SwiftData
 import Testing
@@ -165,8 +166,18 @@ struct LongShelfLifeShortcutTests {
 struct TorchTests {
     @Test func withoutATorchNothingHappensAndNothingCrashes() {
         #expect(!Torch.isAvailable)
-        #expect(!Torch.set(true))
-        #expect(!Torch.set(false))
+        #expect(!Torch.set(true, camera: nil))
+        #expect(!Torch.set(false, camera: nil))
+    }
+
+    @Test func aScannerThatIsNotRunningHasNoCamera() {
+        #expect(ScannerLink().camera == nil)
+        // A preview deep inside other layers, before the scanner has given it a camera.
+        let screen = CALayer(), box = CALayer()
+        screen.addSublayer(CALayer())
+        screen.addSublayer(box)
+        box.addSublayer(AVCaptureVideoPreviewLayer(session: AVCaptureSession()))
+        #expect(ScannerLink.camera(in: screen) == nil)
     }
 }
 #endif

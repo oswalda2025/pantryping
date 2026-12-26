@@ -29,6 +29,7 @@ struct ScanBarcodeView: View {
     @State private var camera = CameraState.checking
     // The flashlight, for scanning in a dark cupboard. Only offered while the camera runs.
     @State private var isTorchOn = false
+    @State private var scannerLink = ScannerLink()
 
     // The live scanner needs camera permission. VisionKit reports it as unavailable until
     // access is granted, so the app asks first and then checks again.
@@ -49,7 +50,7 @@ struct ScanBarcodeView: View {
             case .ready:
                 Section {
                     // Paused while another screen is on top, so the camera isn't left running.
-                    BarcodeCamera(isActive: route == nil) { code in handle(code) }
+                    BarcodeCamera(isActive: route == nil, link: scannerLink) { code in handle(code) }
                         .frame(height: 260)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .listRowInsets(EdgeInsets())
@@ -178,8 +179,10 @@ struct ScanBarcodeView: View {
     }
 
     private func setTorch(_ on: Bool) {
-        // Only claims "on" when the hardware actually turned on.
-        isTorchOn = Torch.set(on) && on
+        // Nothing to turn off. (iOS also turns the light off when the scanner stops.)
+        guard on || isTorchOn else { return }
+        // Only claims "on" when the camera accepted it.
+        isTorchOn = Torch.set(on, camera: scannerLink.camera) && on
     }
 
     private var lookupOverlay: some View {
@@ -232,24 +235,42 @@ struct ScanBarcodeView: View {
     }
 }
 
-// The camera's flashlight ("torch"). The scanner owns the camera session, but the torch is
-// a setting on the camera itself, so it can be switched while the scanner runs.
+// Finds the camera the running scanner uses, which differs between iPhones. VisionKit doesn't
+// say which one it is, but its preview shows it.
+final class ScannerLink {
+    weak var scanner: DataScannerViewController?
+
+    // nil until the scanner has started.
+    var camera: AVCaptureDevice? {
+        guard let layer = scanner?.viewIfLoaded?.layer else { return nil }
+        return Self.camera(in: layer)
+    }
+
+    static func camera(in layer: CALayer) -> AVCaptureDevice? {
+        if let session = (layer as? AVCaptureVideoPreviewLayer)?.session {
+            return session.inputs.compactMap { ($0 as? AVCaptureDeviceInput)?.device }.first { $0.hasTorch }
+        }
+        for sublayer in layer.sublayers ?? [] {
+            if let camera = camera(in: sublayer) { return camera }
+        }
+        return nil
+    }
+}
+
+// The camera's flashlight ("torch"). It must be switched on the very camera the scanner is
+// using: the light works through the iPhone's other back cameras too, but that takes the
+// camera away from the scanner, and its picture freezes.
 // Every failure (no torch, no camera, the Simulator, the camera busy) just means "off" —
 // it never throws or crashes.
 enum Torch {
-    private static var camera: AVCaptureDevice? {
-        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-    }
-
-    // True when there's a flashlight that can be used right now.
+    // True when there's a flashlight that can be used right now. Only asks, so any back camera will do.
     static var isAvailable: Bool {
-        guard let camera else { return false }
+        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else { return false }
         return camera.hasTorch && camera.isTorchAvailable
     }
 
-    // Turns the light on or off. Returns whether the change took effect.
-    @discardableResult
-    static func set(_ on: Bool) -> Bool {
+    // Turns the light on or off. Returns whether the camera accepted it.
+    static func set(_ on: Bool, camera: AVCaptureDevice?) -> Bool {
         guard let camera, camera.hasTorch, camera.isTorchModeSupported(on ? .on : .off) else { return false }
         if on && !camera.isTorchAvailable { return false }   // e.g. overheated
         do {
@@ -268,6 +289,7 @@ enum Torch {
 struct BarcodeCamera: UIViewControllerRepresentable {
     // Scans only while true (e.g. not while the next screen is showing).
     let isActive: Bool
+    let link: ScannerLink
     let onScan: (String) -> Void
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
@@ -280,6 +302,7 @@ struct BarcodeCamera: UIViewControllerRepresentable {
             isHighlightingEnabled: true
         )
         scanner.delegate = context.coordinator
+        link.scanner = scanner
         return scanner
     }
 
