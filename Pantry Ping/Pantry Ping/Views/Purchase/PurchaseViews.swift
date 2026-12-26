@@ -33,11 +33,11 @@ struct NewGroceryView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Product.name) private var products: [Product]
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     @State private var product: ProductDraft
     @State private var package: PackageDraft
     @State private var errorMessage: String?
-    @State private var lastAutoFill: String?
     // Blocks a second tap on Save from creating the product and package twice.
     @State private var isSaving = false
 
@@ -50,21 +50,13 @@ struct NewGroceryView: View {
         self.barcode = barcode
         self.onSaved = onSaved
 
-        var productDraft = lookup.map(ProductDraft.init(lookup:)) ?? ProductDraft(name: prefillName)
+        var productDraft = lookup.map { ProductDraft(lookup: $0) } ?? ProductDraft(name: prefillName)
         if productDraft.barcode == nil { productDraft.barcode = barcode }
         _product = State(initialValue: productDraft)
 
-        // Use the package size printed on the box when it's in the same kind of unit
-        // as the serving (e.g. 510 g of 39 g servings). After a scan, no date is assumed.
+        // After a scan, no date is assumed.
         var packageDraft = PackageDraft(product: nil, afterScan: lookup != nil || barcode != nil)
-        if let lookup, let amount = lookup.packageAmount, let unit = lookup.packageUnit,
-           unit.dimension == lookup.servingUnit.dimension {
-            packageDraft.amountText = NumberInput.text(amount)
-            packageDraft.unit = unit
-        } else if lookup != nil {
-            packageDraft.amountText = ""
-            packageDraft.unit = .serving
-        }
+        if let lookup { packageDraft.prefill(from: lookup) }
         _package = State(initialValue: packageDraft)
     }
 
@@ -137,49 +129,27 @@ struct NewGroceryView: View {
                     .disabled(product.trimmedName.isEmpty || package.isMissingADate || isSaving)
             }
         }
-        // When "servings per package" is typed and the package size hasn't been edited by
-        // hand, fill it in so the user doesn't type it twice. `lastAutoFill` lets it keep
-        // following along as more digits are typed ("5" → "50").
-        .onChange(of: product.servingsPerPackageText) { _, newValue in
-            let untouched = lastAutoFill == nil
-                ? (package.amountText == "1" || package.amountText.isEmpty)
-                : package.amountText == lastAutoFill
-            guard untouched else { return }
-            if NumberInput.double(newValue) != nil {
-                package.amountText = newValue
-                package.unit = .serving
-                lastAutoFill = newValue
-            } else if lastAutoFill != nil {
-                // Servings per package was cleared, so the size it filled in no longer applies.
-                package.amountText = ""
-                lastAutoFill = nil
-            }
+        .onChange(of: product.servingsPerPackageText) {
+            package.followServings(product.servingsPerPackageEntry)
         }
-        // Typing a serving size (e.g. 62 g) changes which units make sense. Rather than
-        // silently turning the default "1 piece" into "1 serving", ask for the real size.
         .onChange(of: units) { _, newUnits in
-            if !newUnits.contains(package.unit) {
-                let weightOrVolume = product.servingSize != nil ? product.servingUnit.baseUnit : nil
-                package.unit = weightOrVolume.flatMap { newUnits.contains($0) ? $0 : nil } ?? .serving
-                if package.amountText == "1" && lastAutoFill == nil {
-                    package.amountText = ""
-                }
-            }
+            package.followUnits(newUnits, product: product)
         }
     }
 
     private func save() {
         guard !isSaving else { return }
-        if let problem = product.problem ?? package.problem {
+        if let problem = product.problem(in: mode) ?? package.problem {
             errorMessage = problem
             return
         }
+        guard let amount = package.amount else { return }
         let newProduct = Product(name: product.trimmedName, category: product.category)
         product.apply(to: newProduct)
         do {
             let newPackages = try newProduct.makePackages(
                 count: package.count,
-                amount: package.amount ?? 1,
+                amount: amount,
                 unit: package.unit,
                 purchaseDate: package.confirmedPurchaseDate,
                 price: package.price,
@@ -273,10 +243,11 @@ struct BuyAgainView: View {
             errorMessage = problem
             return
         }
+        guard let amount = package.amount else { return }
         do {
             let newPackages = try product.makePackages(
                 count: package.count,
-                amount: package.amount ?? 1,
+                amount: amount,
                 unit: package.unit,
                 purchaseDate: package.confirmedPurchaseDate,
                 price: package.price,

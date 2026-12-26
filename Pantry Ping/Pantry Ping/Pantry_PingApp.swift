@@ -26,6 +26,8 @@ struct Pantry_PingApp: App {
     // The ModelContainer is the app's on-device database. It's created once at launch
     // and shared with every screen below.
     let modelContainer: ModelContainer
+    // Decides whether the screens show the real kitchen or the sample one.
+    let sampleKitchen: SampleKitchen
 
     init() {
         let arguments = TestArguments.all
@@ -43,16 +45,34 @@ struct Pantry_PingApp: App {
         modelContainer = DatabaseLoader.makeContainer(arguments: arguments)
         // All saving goes through ChangeSaver, which notices failures; autosave hides them.
         modelContainer.mainContext.autosaveEnabled = false
+        sampleKitchen = SampleKitchen(realContainer: modelContainer)
+        if DatabaseLoader.seedsSamples(arguments: arguments) {
+            SampleData.insertSampleGroceries(into: modelContainer.mainContext)
+            try? modelContainer.mainContext.save()
+        }
         // Without a delegate, iOS hides a reminder that arrives while the app is open.
         UNUserNotificationCenter.current().delegate = ForegroundNotifications.shared
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            KitchenRoot(sampleKitchen: sampleKitchen)
         }
-        // Makes the database available to every view via @Query and @Environment(\.modelContext).
-        .modelContainer(modelContainer)
+    }
+}
+
+// Shows the real kitchen, or the sample one after "Try Sample Items".
+struct KitchenRoot: View {
+    let sampleKitchen: SampleKitchen
+
+    var body: some View {
+        ContentView(announcesDatabaseProblem: sampleKitchen.visit == 0)
+            // A new identity rebuilds every screen, so no search, open item, or timer carries
+            // over from one kitchen to the other.
+            .id(sampleKitchen.visit)
+            // Makes the database available to every view via @Query and @Environment(\.modelContext).
+            .modelContainer(sampleKitchen.container)
+            .environment(sampleKitchen)
     }
 }
 
@@ -89,6 +109,13 @@ enum DatabaseLoader {
             configuration = ModelConfiguration()
         }
         return openOrRecover(schema: schema, configuration: configuration)
+    }
+
+    // UI tests that need food to survive a restart pass "-seedSamples". It writes to the open
+    // database, so it only ever works together with one of the two throwaway test databases.
+    static func seedsSamples(arguments: [String]) -> Bool {
+        arguments.contains("-seedSamples") && failedStoreURL == nil
+            && (arguments.contains("-uiTesting") || arguments.contains("-uiTestingDiskStore"))
     }
 
     // Separate so tests can point it at a deliberately broken file.

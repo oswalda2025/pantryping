@@ -162,8 +162,10 @@ struct MealDetailView: View {
     @State private var deleteWhenClosed = false
     @State private var isConfirmingUndo = false
     @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
-    @State private var undoWhenClosed = false
-    @State private var errorMessage: String?
+    // Waiting for the "Did you eat the rest?" answer (Fitness Mode).
+    @State private var mealToFinish: PreparedMeal?
+    // Why the meal prep couldn't be undone.
+    @State private var undoProblem: String?
 
     var body: some View {
         if meal.isDeleted || meal.modelContext == nil {
@@ -205,8 +207,12 @@ struct MealDetailView: View {
                 Section {
                     Button("Eat a Portion", systemImage: "fork.knife") { isEating = true }
                     Button("Used Up", systemImage: "checkmark.circle") {
-                        meal.status = .used
-                        dismiss()
+                        if UsedUpFlow.asksAboutTheRest(meal, mode: mode) {
+                            mealToFinish = meal
+                        } else {
+                            UsedUpFlow.finish(meal)
+                            dismiss()
+                        }
                     }
                     .tint(.green)
                     Button("Thrown Away", systemImage: "trash") {
@@ -269,16 +275,25 @@ struct MealDetailView: View {
                 }
             }
 
-            if meal.canUndoMealPrep {
+            // A meal that can't be undone says why, instead of just missing a button. Meals that
+            // are used up or thrown away already say so at the top.
+            if meal.status == .active {
                 Section {
-                    Button("Undo Meal Prep", systemImage: "arrow.uturn.backward") { isConfirmingUndo = true }
+                    if meal.offersUndoMealPrep {
+                        Button("Undo Meal Prep", systemImage: "arrow.uturn.backward") { isConfirmingUndo = true }
+                    }
+                    if let blocker = meal.undoMealPrepBlocker {
+                        Text(blocker)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Undo Meal Prep")
                 } footer: {
-                    Text("Recorded by mistake? This puts every ingredient back into your kitchen and removes the meal. Only possible before any of it is eaten.")
+                    if meal.offersUndoMealPrep {
+                        Text("Recorded by mistake? This puts every ingredient back into the item it came from and removes the meal. Only possible before any of it is eaten.")
+                    }
                 }
-            }
-
-            if let errorMessage {
-                Section { Text(errorMessage).foregroundStyle(.red) }
             }
 
             Section {
@@ -299,6 +314,7 @@ struct MealDetailView: View {
         .sheet(isPresented: $isEditing) {
             MealFormView(meal: meal)
         }
+        .usedUpQuestion(for: $mealToFinish) { dismiss() }
         .confirmationDialog("Delete \(meal.name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 deleteWhenClosed = true
@@ -309,22 +325,28 @@ struct MealDetailView: View {
         }
         .confirmationDialog("Undo meal prep for \(meal.name)?", isPresented: $isConfirmingUndo, titleVisibility: .visible) {
             Button("Undo Meal Prep", role: .destructive) {
-                // Checked now so a problem can be shown; applied once the screen has closed.
-                if let blocker = meal.undoMealPrepBlocker {
-                    errorMessage = blocker
-                } else {
-                    undoWhenClosed = true
+                // Done before closing the screen, so a problem can still be shown here.
+                do {
+                    try MealPrep.undoMealPrep(meal, in: modelContext)
                     dismiss()
+                } catch {
+                    undoProblem = error.localizedDescription
                 }
             }
         } message: {
-            Text("Every ingredient goes back into your kitchen and the meal is removed.")
+            Text(meal.undoMealPrepMessage)
+        }
+        .alert("Couldn't Undo Meal Prep", isPresented: Binding(
+            get: { undoProblem != nil },
+            set: { if !$0 { undoProblem = nil } }
+        )) {
+            Button("OK") {}
+        } message: {
+            Text(undoProblem ?? "")
         }
         .onDisappear {
             if deleteWhenClosed {
                 modelContext.delete(meal)
-            } else if undoWhenClosed {
-                try? MealPrep.undoMealPrep(meal, in: modelContext)
             }
         }
     }
@@ -391,9 +413,8 @@ struct MealStorageFields: View {
     @Binding var hasUseByDate: Bool
     @Binding var useByDate: Date
     @Binding var source: ExpirationSource
-    // True when an ingredient came from a package past its date: cooking doesn't make
-    // spoiled food safe, so the leftovers suggestion needs a warning.
-    var hasPastDateIngredients = false
+    // Whether any ingredient was past its date, and whether a date may still be suggested.
+    var ingredientDates = IngredientDates()
     // The meal being edited (nil for a new one). Moving it in or out of the freezer means its
     // old date no longer fits.
     var savedMeal: PreparedMeal?
@@ -404,8 +425,8 @@ struct MealStorageFields: View {
     @State private var appliedSuggestionDate: Date?
 
     init(storage: Binding<StorageLocation>, preparedDate: Date, hasUseByDate: Binding<Bool>,
-         useByDate: Binding<Date>, source: Binding<ExpirationSource>, savedMeal: PreparedMeal? = nil, hasPastDateIngredients: Bool = false) {
-        self.hasPastDateIngredients = hasPastDateIngredients
+         useByDate: Binding<Date>, source: Binding<ExpirationSource>, savedMeal: PreparedMeal? = nil, ingredientDates: IngredientDates = IngredientDates()) {
+        self.ingredientDates = ingredientDates
         self.savedMeal = savedMeal
         _dateRule = State(initialValue: FreezerDateRule(savedDate: savedMeal?.expirationDate))
         _storage = storage
@@ -417,6 +438,7 @@ struct MealStorageFields: View {
     }
 
     private var suggestion: StorageSuggestion? {
+        guard ingredientDates.allowsSuggestion else { return nil }
         guard let savedMeal else { return StorageGuidance.suggestion(forPreparedMealIn: storage) }
         return savedMeal.suggestion(movingTo: storage, now: now)?.suggestion
     }
@@ -454,6 +476,12 @@ struct MealStorageFields: View {
                     // Moved back: the saved date returns exactly as it was, "suggested" included.
                     source = savedMeal?.expirationSource ?? .entered
                     appliedSuggestionDate = source == .suggested ? useByDate : nil
+                    // Unless an ingredient is risky: then a date isn't suggested again.
+                    if source == .suggested && !ingredientDates.allowsSuggestion {
+                        source = .entered
+                        appliedSuggestionDate = nil
+                        withAnimation { hasUseByDate = false }
+                    }
                 } else if !keepsPassedDate {
                     // A passed date survives every move; otherwise Pantry, then Freezer, erased it.
                     refreshSuggestion()
@@ -471,15 +499,20 @@ struct MealStorageFields: View {
             }
         }
 
+        // On its own, not beside the suggestion: a freezer or pantry meal has none, and freezing
+        // doesn't make old food safe either.
+        if let warning = ingredientDates.warning(hasSuggestion: suggestion != nil,
+                                                 showsSuggestedDate: hasUseByDate && source == .suggested) {
+            Section {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            }
+        }
+
         if let suggestion {
             Section {
                 Text(suggestion.message).font(.callout)
-                if hasPastDateIngredients {
-                    Label("Some ingredients were past their date. \(StorageGuidance.cookingWarning) This suggestion assumes fresh ingredients.",
-                          systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                }
                 Button("Use Suggestion: \(suggestion.date(from: suggestionStart).formatted(date: .abbreviated, time: .omitted))") {
                     applySuggestion()
                 }

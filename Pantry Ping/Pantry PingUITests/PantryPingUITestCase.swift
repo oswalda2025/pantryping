@@ -49,6 +49,15 @@ class PantryPingUITestCase: XCTestCase {
         }
     }
 
+    // The same, but back up toward the top. One swipe isn't always enough.
+    func scrollUpTo(_ element: XCUIElement, maxSwipes: Int = 8) {
+        var swipes = 0
+        while !(element.exists && element.isHittable) && swipes < maxSwipes {
+            app.swipeDown()
+            swipes += 1
+        }
+    }
+
     // Types into a field after making sure THIS field has keyboard focus (a keyboard
     // already open for the previous field doesn't count), then closes the keyboard with the
     // app's "Done" button — like a person would before moving to a field hidden behind it.
@@ -94,6 +103,8 @@ class PantryPingUITestCase: XCTestCase {
         add(attachment)
     }
 
+    // Opens the sample kitchen, which is never saved. A test that needs food to survive a
+    // restart launches with "-seedSamples" (and a disk store) instead.
     // Waits for the first sample row: at the largest text sizes, later ones start off screen.
     func loadSamples() {
         tap(app.buttons["Try Sample Items"], until: row("Strawberries"))

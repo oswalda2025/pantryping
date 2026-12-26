@@ -18,19 +18,16 @@ struct UseSomeSheet: View {
     @State private var entersExactAmount = false
 
     @State private var package: GroceryItem
-    @State private var amountText = ""
-    @State private var unit: MeasureUnit
+    @State private var amount: UseAmount
     @State private var reason = UsageReason.ate
     @State private var date = Date.now
-    // "Use all" takes exactly what's left, avoiding any rounding from unit conversion.
-    @State private var usesEverything = false
     @State private var errorMessage: String?
     // Blocks a second tap on Save from taking the amount twice.
     @State private var isSaving = false
 
     init(package: GroceryItem) {
         _package = State(initialValue: package)
-        _unit = State(initialValue: package.converter.enterableUnits.first ?? package.quantityUnit)
+        _amount = State(initialValue: UseAmount(for: package))
     }
 
     // Other open packages of the same product, the one that expires first at the top.
@@ -55,19 +52,7 @@ struct UseSomeSheet: View {
             let milli = package.milli(for: estimate)
             return milli > 0 ? .success(milli) : .failure(.invalidAmount)
         }
-        if usesEverything { return .success(package.remainingAmountMilli) }
-        guard let value = NumberInput.double(amountText) else { return .failure(.invalidAmount) }
-        do {
-            let milli = try package.milli(for: value, unit: unit)
-            guard milli <= package.remainingAmountMilli else {
-                return .failure(.notEnoughLeft(available: package.remainingText))
-            }
-            return .success(milli)
-        } catch let error as InventoryError {
-            return .failure(error)
-        } catch {
-            return .failure(.invalidAmount)
-        }
+        return amount.milli(from: package)
     }
 
     private var validMilli: Int? {
@@ -101,10 +86,10 @@ struct UseSomeSheet: View {
                 if !usesEstimate {
                     Section {
                         AdaptiveStack {
-                            TextField("Amount", text: $amountText)
+                            TextField("Amount", text: $amount.entry.text)
                                 .keyboardType(.decimalPad)
                                 .accessibilityLabel("Amount")
-                            Picker("Unit", selection: $unit) {
+                            Picker("Unit", selection: $amount.unit) {
                                 ForEach(package.converter.enterableUnits) { unit in
                                     Text(unit.label(for: 2)).tag(unit)
                                 }
@@ -113,9 +98,7 @@ struct UseSomeSheet: View {
                             .fixedSize()
                         }
                         Button("Use All (\(package.remainingText))") {
-                            usesEverything = true
-                            amountText = NumberInput.text(package.remainingAmount)
-                            unit = package.quantityUnit
+                            amount.useAll(of: package)
                         }
                     } header: {
                         Text("Amount")
@@ -167,23 +150,9 @@ struct UseSomeSheet: View {
                         .disabled(validMilli == nil || isSaving)
                 }
             }
-            // Typing again after "Use all" means the user wants a specific amount.
-            .onChange(of: amountText) { _, newValue in
-                if usesEverything && newValue != NumberInput.text(package.remainingAmount) {
-                    usesEverything = false
-                }
-            }
-            .onChange(of: unit) { _, newUnit in
-                if usesEverything && newUnit != package.quantityUnit {
-                    usesEverything = false
-                }
-            }
             .onChange(of: package) { _, newPackage in
-                usesEverything = false
                 estimate = nil
-                if !newPackage.converter.enterableUnits.contains(unit) {
-                    unit = newPackage.converter.enterableUnits.first ?? newPackage.quantityUnit
-                }
+                amount.switchPackage(to: newPackage)
             }
         }
     }
@@ -234,7 +203,7 @@ struct UseSomeSheet: View {
         case .success(let milli):
             Text("Leaves \(package.amountText(milli: package.remainingAmountMilli - milli)).")
         case .failure(let error):
-            if amountText.isEmpty {
+            if amount.entry.isBlank {
                 Text("\(package.remainingText) left.")
             } else {
                 Text(error.localizedDescription).foregroundStyle(.red)
@@ -282,6 +251,55 @@ struct UseSomeSheet: View {
         } catch {
             errorMessage = error.localizedDescription
             isSaving = false
+        }
+    }
+}
+
+// The exact amount being typed in Use Some, and its unit.
+struct UseAmount {
+    var entry: NumberEntry<Double>
+    var unit: MeasureUnit {
+        didSet {
+            // "Use All" filled in a number of the old unit. 1500 g isn't 1500 oz, so it goes.
+            if unit != oldValue && isAll { clear() }
+        }
+    }
+    // True once "Use All" filled the field in; typing anything else ends it.
+    private var filledByUseAll = false
+
+    init(for package: GroceryItem, locale: Locale? = nil) {
+        entry = NumberEntry(locale: locale)
+        unit = package.converter.enterableUnits.first ?? package.quantityUnit
+    }
+
+    private var isAll: Bool { filledByUseAll && entry.isUntouched }
+
+    private mutating func clear() {
+        entry = NumberEntry(nil, like: entry)
+        filledByUseAll = false
+    }
+
+    mutating func useAll(of package: GroceryItem) {
+        filledByUseAll = false
+        unit = package.quantityUnit
+        entry = NumberEntry(package.remainingAmount, like: entry)
+        filledByUseAll = true
+    }
+
+    mutating func switchPackage(to package: GroceryItem) {
+        // "All" of the other package says nothing about how much to take from this one.
+        if isAll { clear() }
+        if !package.converter.enterableUnits.contains(unit) {
+            unit = package.converter.enterableUnits.first ?? package.quantityUnit
+        }
+    }
+
+    // The amount in the package's stored unit, or an error explaining the problem.
+    func milli(from package: GroceryItem) -> Result<Int, InventoryError> {
+        // Exactly what's left, avoiding any rounding from unit conversion.
+        if isAll { return .success(package.remainingAmountMilli) }
+        return entry.milli(left: package.remainingAmountMilli, leftText: package.remainingText) {
+            try package.milli(for: $0, unit: unit)
         }
     }
 }

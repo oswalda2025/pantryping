@@ -6,6 +6,33 @@
 import SwiftUI
 import SwiftData
 
+// What the "undo this use" question says. A package can't hold more than its size, so if that
+// was corrected since, less than the full amount (or nothing) goes back — and it says so.
+struct UndoUseQuestion {
+    let title: String
+    let message: String
+
+    // `returning` is how much really goes back.
+    init(_ usage: UsageEntry, in item: GroceryItem, returning milli: Int) {
+        let isMealPrep = usage.reason == .mealPrep
+        let ending = isMealPrep ? "The meal it was used in keeps its ingredient list." : "The entry is removed."
+        // A few thousandths less is only rounding, and would read as "Only 90.7 g of the 90.7 g".
+        if milli >= usage.amountMilli || (milli > 0 && usage.amountMilli - milli <= 5) {
+            title = "Put \(usage.amountText) back?"
+            message = isMealPrep ? "The amount goes back into this item. \(ending)"
+                                 : "The amount goes back into this item and the entry is removed."
+        } else if milli > 0 {
+            title = "Put \(item.amountText(milli: milli)) back?"
+            message = "Only \(item.amountText(milli: milli)) of the \(usage.amountText) goes back, because the package size is \(item.startingText). \(ending)"
+        } else {
+            title = "Remove this use?"
+            message = usage.unit == item.quantityUnit
+                ? "Nothing goes back, because this item already has all its package size allows (\(item.startingText)). \(ending)"
+                : "Nothing goes back, because this item is now measured in a different unit. \(ending)"
+        }
+    }
+}
+
 // Everything about one purchased package, plus the actions that change it:
 // Use Some, Correct Amount, Used Up, Thrown Away, food-state changes, Buy Again, edit, and delete.
 struct GroceryDetailView: View {
@@ -363,7 +390,7 @@ struct GroceryDetailView: View {
             }
         }
         .confirmationDialog(
-            "Put \(usageToUndo?.amountText ?? "it") back?",
+            usageToUndo.map { undoQuestion($0).title } ?? "",
             isPresented: Binding(get: { usageToUndo != nil }, set: { if !$0 { usageToUndo = nil } }),
             titleVisibility: .visible,
             presenting: usageToUndo
@@ -372,10 +399,13 @@ struct GroceryDetailView: View {
                 withAnimation { usage.undo(in: modelContext) }
             }
         } message: { usage in
-            Text(usage.reason == .mealPrep
-                 ? "The amount goes back into this item. The meal it was used in keeps its ingredient list."
-                 : "The amount goes back into this item and the entry is removed.")
+            Text(undoQuestion(usage).message)
         }
+    }
+
+    // The one place that says how much an undo puts back.
+    private func undoQuestion(_ usage: UsageEntry) -> UndoUseQuestion {
+        UndoUseQuestion(usage, in: item, returning: item.undoReturnMilli(for: usage))
     }
 
     private struct TimelineEntry: Identifiable {

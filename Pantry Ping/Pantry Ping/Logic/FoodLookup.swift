@@ -334,7 +334,8 @@ enum FoodLookup {
         )
     }
 
-    // Open Food Facts sometimes sends numbers as text ("39") and sometimes as numbers.
+    // Open Food Facts sometimes sends numbers as text ("39") and sometimes as numbers. In text a
+    // dot is always the decimal point, but anyone may have typed it, so "1,500" could be either.
     nonisolated private struct FlexibleNumber: Decodable {
         let value: Double?
         init(from decoder: Decoder) throws {
@@ -342,7 +343,7 @@ enum FoodLookup {
             if let number = try? container.decode(Double.self) {
                 value = usable(number)
             } else if let text = try? container.decode(String.self) {
-                value = usable(Double(text.replacingOccurrences(of: ",", with: ".")))
+                value = usable(number(text, decimal: "."))
             } else {
                 value = nil
             }
@@ -354,6 +355,15 @@ enum FoodLookup {
     // The number, or nil when no food could have it (infinite, negative, or absurdly large).
     nonisolated private static func usable(_ value: Double?) -> Double? {
         value.flatMap { (0..<maximumNumber).contains($0) ? $0 : nil }
+    }
+
+    // A number from a database, which doesn't say which region it was written for. nil when it
+    // can't be read or could mean two numbers. `decimal`: the separator known to be the decimal.
+    nonisolated private static func number(_ text: String, decimal: String? = nil) -> Double? {
+        guard case .value(let number) = NumberInput.read(text, separators: .init(decimal: decimal, grouping: nil)) else {
+            return nil
+        }
+        return number
     }
 
     // One short line of visible text. Control characters break rows, and direction overrides
@@ -385,15 +395,28 @@ enum FoodLookup {
     }
 
     // "18 ONZ", "510 g", "18 oz/510 g" → the first usable size, preferring grams or ml.
+    // "1,000 g" is a kilo on a US label and could be 1 g on a German one, so a size like that is
+    // skipped: the user types it, which is better than being wrong by a thousand times.
     nonisolated static func parsePackageSize(_ text: String) -> (Double, MeasureUnit)? {
-        let pattern = /([0-9]+(?:[.,][0-9]+)?)\s*(fl\.?\s*oz|onz|oz|lbs?|kg|grm|g|mlt|ml|l)\b/.ignoresCase()
+        let pattern = /([0-9][0-9.,]*)\s*(fl\.?\s*oz|onz|oz|lbs?|kg|grm|g|mlt|ml|l)\b/.ignoresCase()
         var found: [(Double, MeasureUnit)] = []
+        // A real size is short. Searching a huge run of digits would freeze the app.
+        let text = String(text.prefix(maximumNameLength))
         for match in text.matches(of: pattern) {
-            guard let number = usable(Double(match.1.replacingOccurrences(of: ",", with: "."))),
+            guard !isEndOfGroupedNumber(match.1, in: text),
+                  let number = usable(number(String(match.1))), number > 0,
                   let unit = unit(from: String(match.2), allowed: nil) else { continue }
             found.append((number, unit))
         }
         return found.first { $0.1 == .gram || $0.1 == .milliliter } ?? found.first
+    }
+
+    // True for the "500" in "1 500 g" or "1'500 g", which could be 1500 g (or one pack of 500 g).
+    nonisolated private static func isEndOfGroupedNumber(_ number: Substring, in text: String) -> Bool {
+        guard number.prefix(while: \.isNumber).count == 3 else { return false }
+        let before = text[..<number.startIndex].suffix(2)
+        guard before.count == 2, let digit = before.first, let gap = before.last else { return false }
+        return digit.isNumber && (gap.isWhitespace || gap == "'" || gap == "\u{2019}")
     }
 
     nonisolated private static func unit(from text: String, allowed: Set<MeasureUnit>?) -> MeasureUnit? {

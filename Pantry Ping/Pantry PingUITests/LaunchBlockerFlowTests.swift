@@ -16,9 +16,8 @@ final class LaunchBlockerFlowTests: PantryPingUITestCase {
 
     // A failed save must be announced even when the change was made inside a sheet.
     func testAFailedSaveIsAnnouncedOverAnOpenSheet() {
-        relaunch(with: ["-resetStore"])
-        loadSamples()
-        sleep(3)
+        relaunch(with: ["-resetStore", "-seedSamples"])
+        XCTAssertTrue(row("Strawberries").waitForExistence(timeout: 15))
         relaunch(with: ["-failSaves"])
 
         tap(app.buttons["Saved Products"], until: app.navigationBars["Saved Products"])
@@ -37,12 +36,15 @@ final class LaunchBlockerFlowTests: PantryPingUITestCase {
     }
 
     func testChangesAreSavedWithoutLeavingTheApp() {
-        relaunch(with: ["-resetStore"])
-        loadSamples()
+        relaunch(with: ["-resetStore", "-seedSamples"])
+        tap(row("Spinach"), until: app.buttons["Thrown Away"])
+        app.buttons["Thrown Away"].tap()
+        XCTAssertTrue(row("Spinach").waitForNonExistence(timeout: 5))
         // Killed without going to the Home Screen first, so only the automatic save can help.
         sleep(3)
         relaunch(with: [])
         XCTAssertTrue(row("Strawberries").waitForExistence(timeout: 15))
+        XCTAssertFalse(row("Spinach").exists, "Throwing it away wasn't saved")
     }
 
     func testAnUnreadableDatabaseIsExplainedAndStartFreshIsHonest() {

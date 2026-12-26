@@ -14,7 +14,7 @@ struct EditPackageView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var location: StorageLocation
-    @State private var priceText: String
+    @State private var price: NumberEntry<Decimal>
     // Starts off only for packages whose purchase date was never entered.
     @State private var hasPurchaseDate: Bool
     @State private var purchaseDate: Date
@@ -32,7 +32,7 @@ struct EditPackageView: View {
     init(item: GroceryItem) {
         self.item = item
         _location = State(initialValue: item.storageLocation)
-        _priceText = State(initialValue: NumberInput.text(item.price))
+        _price = State(initialValue: NumberEntry(item.price))
         _hasPurchaseDate = State(initialValue: item.purchaseDateKnown)
         _purchaseDate = State(initialValue: item.knownPurchaseDate ?? .now)
         _hasUseByDate = State(initialValue: item.expirationDate != nil)
@@ -103,7 +103,7 @@ struct EditPackageView: View {
                         Text("Price")
                         Spacer()
                         Text(Money.symbol).foregroundStyle(.secondary)
-                        TextField("Optional", text: $priceText)
+                        TextField("Optional", text: $price.text)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .frame(maxWidth: priceWidth)
@@ -138,11 +138,11 @@ struct EditPackageView: View {
     }
 
     private func save() {
-        if !priceText.isEmpty && NumberInput.decimal(priceText) == nil {
-            errorMessage = "Enter the price as a number."
+        if let problem = price.problem("Price", .zeroOrMore) {
+            errorMessage = problem
             return
         }
-        item.price = NumberInput.decimal(priceText)
+        item.price = price.value
         // An unknown purchase date stays unknown until the user actually enters one.
         if hasPurchaseDate {
             item.purchaseDate = CalendarDay.noon(purchaseDate)
@@ -160,6 +160,7 @@ struct EditProductView: View {
     let product: Product
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
     @State private var draft: ProductDraft
     @State private var errorMessage: String?
 
@@ -185,7 +186,7 @@ struct EditProductView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        if let problem = draft.problem {
+                        if let problem = draft.problem(in: mode) {
                             errorMessage = problem
                         } else {
                             draft.apply(to: product)

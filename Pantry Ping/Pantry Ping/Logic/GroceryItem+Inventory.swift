@@ -17,6 +17,10 @@ enum InventoryError: LocalizedError, Equatable {
     case negativeAmount
     case moreThanPackageSize(size: String)
     case missingName
+    case tooSmall
+    case tooLarge
+    // Text in a number field that can't be used, with the message to show.
+    case unreadable(String)
     // A meal correction that can't be applied, with the reason to show.
     case cantCorrect(String)
 
@@ -38,6 +42,12 @@ enum InventoryError: LocalizedError, Equatable {
             "That's more than the package size (\(size)). Change the package size too."
         case .missingName:
             "Enter a name."
+        case .tooSmall:
+            "That amount is too small to record."
+        case .tooLarge:
+            "That amount is too large to record."
+        case .unreadable(let reason):
+            reason
         case .cantCorrect(let reason):
             reason
         }
@@ -70,13 +80,18 @@ extension GroceryItem {
 
     // Converts a typed amount (e.g. 31 g or 0.5 servings) into this package's milli-units.
     func milli(for value: Double, unit: MeasureUnit) throws -> Int {
-        guard value > 0, value.isFinite else { throw InventoryError.invalidAmount }
+        try milli(for: value, unit: unit, available: remainingAmountMilli)
+    }
+
+    // `available` is what the amount may take: what's left, plus what a meal being corrected
+    // already took.
+    func milli(for value: Double, unit: MeasureUnit, available: Int) throws -> Int {
+        guard value > 0, value < Quantity.maximumValue else { throw InventoryError.invalidAmount }
         guard let base = converter.toBase(value, from: unit) else {
             throw InventoryError.noConversion(from: unit)
         }
-        let milli = Quantity.snapped(Quantity.milli(base), toRemaining: remainingAmountMilli)
-        guard milli > 0 else { throw InventoryError.invalidAmount }
-        return milli
+        return Quantity.snapped(try Quantity.recordable(base), toRemaining: available,
+                                uses: (usageEntries ?? []).count)
     }
 
     // Nutrition for an amount of this package, scaled from the product's per-serving values.
@@ -128,11 +143,14 @@ extension GroceryItem {
 
     // Finished or thrown away items leave the kitchen (and stop reminders) but keep their history.
     func finish(on date: Date = .now, detail: String = "") {
+        // A second tap while the screen is closing must not add a second history line.
+        guard status != .used else { return }
         status = .used
         addEvent(.finished, date: date, detail: detail)
     }
 
     func throwAway(on date: Date = .now) {
+        guard status != .discarded else { return }
         status = .discarded
         addEvent(.discarded, date: date, detail: remainingAmountMilli > 0 ? "\(remainingText) left" : "")
     }
@@ -179,7 +197,25 @@ extension GroceryItem {
         guard let base = converter.toBase(value, from: unit) else {
             throw InventoryError.noConversion(from: unit)
         }
-        return Quantity.milli(base)
+        // Only a typed 0 means nothing is left. An amount that merely becomes 0 when stored
+        // (0.0004 g, or 10 billion kg) would otherwise mark the item Used Up.
+        return value == 0 ? 0 : try Quantity.recordable(base)
+    }
+
+    // Whether `milli` fits back into the package. Stored amounts are rounded, so putting back
+    // everything that was taken can come out slightly over (up to 0.05%, as in
+    // `Quantity.snapped`); that isn't "too much".
+    // Whoever puts it back must still stop at the package size.
+    func canTakeBack(_ milli: Int) -> Bool {
+        remainingAmountMilli + milli <= startingAmountMilli + max(5, startingAmountMilli / 2000, (usageEntries ?? []).count)
+    }
+
+    // How much undoing a use puts back. Normally all of it, but never more than fits: the package
+    // size may have been corrected to a smaller one since. The undo and its confirmation both
+    // use this, so the app does exactly what it says.
+    func undoReturnMilli(for entry: UsageEntry) -> Int {
+        guard entry.package === self, entry.unit == quantityUnit else { return 0 }
+        return min(entry.amountMilli, max(0, startingAmountMilli - remainingAmountMilli))
     }
 
     // Fixes Pantry Ping's numbers when they don't match reality, e.g. the scale says 347 g
@@ -251,7 +287,7 @@ extension UsageEntry {
     func undo(in context: ModelContext) {
         if let package, package.quantityUnit == unit {
             let wasEmpty = package.remainingAmountMilli == 0
-            package.remainingAmountMilli = min(package.startingAmountMilli, package.remainingAmountMilli + amountMilli)
+            package.remainingAmountMilli += package.undoReturnMilli(for: self)
             if wasEmpty && package.status == .used {
                 package.restoreToKitchen()
             }

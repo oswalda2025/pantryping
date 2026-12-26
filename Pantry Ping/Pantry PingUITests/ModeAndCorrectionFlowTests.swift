@@ -29,14 +29,6 @@ final class ModeAndCorrectionFlowTests: PantryPingUITestCase {
         XCTAssertFalse(element(containing: text).exists, message)
     }
 
-    private func scrollUpTo(_ element: XCUIElement) {
-        var swipes = 0
-        while !(element.exists && element.isHittable) && swipes < 8 {
-            app.swipeDown()
-            swipes += 1
-        }
-    }
-
     private func setMode(_ mode: String) {
         // While searching, iOS swaps the toolbar for the search bar's own button
         // ("Close" on iOS 26, "Cancel" before).
@@ -66,8 +58,13 @@ final class ModeAndCorrectionFlowTests: PantryPingUITestCase {
         keepScreenshot(named: "Casual use some")
         app.navigationBars["Use Some"].buttons["Save"].tap()
 
-        // Half of the 279 g left.
-        XCTAssertTrue(element(containing: "139.5 g").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Use Some"].waitForNonExistence(timeout: 10))
+
+        // Half of the 279 g left. It's at the top, which may be scrolled out of view.
+        // The whole text, because History mentions "139.5 g" too.
+        let amountLeft = element(containing: "139.5 g · 2.25 servings left")
+        scrollUpTo(amountLeft)
+        XCTAssertTrue(amountLeft.waitForExistence(timeout: 10))
         let history = app.staticTexts["History"]
         scrollTo(history)
         XCTAssertTrue(element(containing: "about 139.5 g").exists, "Estimated uses are labeled as estimates")

@@ -92,8 +92,12 @@ final class PantryPingFlowTests: PantryPingUITestCase {
         keepScreenshot(named: "Freeze sheet")
         sheetBar.buttons["Freeze"].tap()
 
-        XCTAssertTrue(element(containing: "Frozen today").waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Thaw"].exists)
+        // The sample kitchen's notice makes the page shorter, so reaching Freeze can scroll
+        // the date at the top out of the list. Scroll back up before checking it.
+        XCTAssertTrue(app.buttons["Thaw"].waitForExistence(timeout: 5))
+        let frozenToday = element(containing: "Frozen today")
+        scrollUpTo(frozenToday)
+        XCTAssertTrue(frozenToday.waitForExistence(timeout: 5))
     }
 
     func testDeleteFromDetailRemovesItem() {

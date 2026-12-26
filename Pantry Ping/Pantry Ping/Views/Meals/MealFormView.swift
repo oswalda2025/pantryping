@@ -20,19 +20,12 @@ struct MealFormView: View {
 
     @State private var name = ""
     @State private var ingredients: [IngredientDraft] = []
-    @State private var portionsText = ""
-    @State private var weightText = ""
+    @State private var numbers: MealNumbers
     @State private var preparedDate = Date.now
     @State private var storage = StorageLocation.fridge
     @State private var hasUseByDate = false
     @State private var useByDate = Date.now
     @State private var source = ExpirationSource.entered
-    @State private var entersNutritionManually = false
-    @State private var manualPerPortion = true
-    @State private var caloriesText = ""
-    @State private var carbsText = ""
-    @State private var proteinText = ""
-    @State private var fatText = ""
     @State private var notes = ""
     @State private var isAddingIngredient = false
     @State private var ingredientToResize: IngredientDraft?
@@ -44,34 +37,23 @@ struct MealFormView: View {
     @MainActor
     init(meal: PreparedMeal? = nil) {
         self.meal = meal
+        _numbers = State(initialValue: MealNumbers(meal: meal))
         guard let meal else { return }
         _name = State(initialValue: meal.name)
         _ingredients = State(initialValue: (meal.ingredients ?? [])
             .sorted { $0.name < $1.name }
             .map(IngredientDraft.init(editing:)))
-        _portionsText = State(initialValue: NumberInput.text(meal.totalPortions))
-        _weightText = State(initialValue: NumberInput.text(meal.totalWeightGrams))
         _preparedDate = State(initialValue: meal.preparedDate)
         _storage = State(initialValue: meal.storageLocation)
         _hasUseByDate = State(initialValue: meal.expirationDate != nil)
         _useByDate = State(initialValue: meal.expirationDate ?? .now)
         _source = State(initialValue: meal.expirationSource)
         _notes = State(initialValue: meal.notes)
-        // Typed-in nutrition is shown as the whole-batch values it was saved as.
-        if meal.nutritionSource == .manual {
-            _entersNutritionManually = State(initialValue: true)
-            _manualPerPortion = State(initialValue: false)
-            _caloriesText = State(initialValue: NumberInput.text(meal.calories))
-            _carbsText = State(initialValue: NumberInput.text(meal.carbs))
-            _proteinText = State(initialValue: NumberInput.text(meal.protein))
-            _fatText = State(initialValue: NumberInput.text(meal.fat))
-        }
     }
 
     private var isEditing: Bool { meal != nil }
 
-    private var portions: Double? { NumberInput.double(portionsText).flatMap { $0 > 0 ? $0 : nil } }
-    private var weight: Double? { NumberInput.double(weightText).flatMap { $0 > 0 ? $0 : nil } }
+    private var ingredientDates: IngredientDates { IngredientDates(ingredients, cookedOn: preparedDate) }
 
     // Nutrition added up from the ingredients chosen so far (a live preview).
     private var ingredientTotal: NutritionTotal {
@@ -98,8 +80,8 @@ struct MealFormView: View {
                 ingredientsSection
 
                 Section {
-                    NumberField(title: "Portions", text: $portionsText)
-                    NumberField(title: "Cooked weight", text: $weightText, suffix: "g")
+                    NumberField(title: "Portions", text: $numbers.portions.text)
+                    NumberField(title: "Cooked weight", text: $numbers.weight.text, suffix: "g")
                 } header: {
                     Text("Yield")
                 } footer: {
@@ -115,9 +97,7 @@ struct MealFormView: View {
                 MealStorageFields(storage: $storage, preparedDate: preparedDate,
                                   hasUseByDate: $hasUseByDate, useByDate: $useByDate, source: $source,
                                   savedMeal: meal,
-                                  hasPastDateIngredients: ingredients.contains {
-                                      $0.package?.expirationStatus(now: preparedDate) == .expired
-                                  })
+                                  ingredientDates: ingredientDates)
 
                 Section {
                     if isEditing {
@@ -133,6 +113,7 @@ struct MealFormView: View {
                     Section { Text(errorMessage).foregroundStyle(.red) }
                 }
             }
+            .removesSuggestedDate(ifRisky: ingredientDates, hasDate: $hasUseByDate, source: $source)
             .navigationTitle(isEditing ? "Edit Meal" : "New Meal Prep")
             .navigationBarTitleDisplayMode(.inline)
             .keyboardDoneButton()
@@ -185,36 +166,44 @@ struct MealFormView: View {
             Text("Ingredients")
         } footer: {
             Text(isEditing
-                 ? "Fixing a mistake? Tap an ingredient to change its amount. Only the difference goes back to, or comes out of, your kitchen. Removing an ingredient puts its amount back."
+                 ? Self.editingFooter(for: meal)
                  : "Optional. Ingredients from your kitchen are taken out of their items when you save. Tap one to change its amount.")
         }
     }
 
+    // Uses the saved meal's ingredients, so it still explains one that was just swiped away.
+    static func editingFooter(for meal: PreparedMeal?) -> String {
+        let text = "Fixing a mistake? Tap an ingredient to change its amount. Only the difference goes back into, or comes out of, the item it came from. Removing an ingredient puts its amount back."
+        // With no use left to undo, there's no way to know what to put back, or it already was.
+        guard (meal?.ingredients ?? []).contains(where: \.isLockedForCorrection) else { return text }
+        return text + " Ingredients marked “can't be changed here” are different: removing one only takes it off this meal, and nothing goes back into your kitchen."
+    }
+
     private var nutritionSection: some View {
         Section {
-            if !ingredients.isEmpty && !entersNutritionManually {
+            if !ingredients.isEmpty && !numbers.entersNutrition {
                 let total = ingredientTotal
                 LabeledContent("Batch calories", value: total.calories.text(unit: "kcal", digits: 0))
                 if let calories = total.calories.completeValue {
-                    if let portions {
+                    if let portions = numbers.portions.value, portions > 0 {
                         LabeledContent("Per portion", value: NutritionFormat.calories(calories / portions))
                     }
-                    if let weight {
+                    if let weight = numbers.weight.value, weight > 0 {
                         LabeledContent("Per 100 g", value: NutritionFormat.calories(calories / weight * 100))
                     }
                 }
             }
-            Toggle("Enter nutrition by hand", isOn: $entersNutritionManually.animation())
-            if entersNutritionManually {
-                Picker("Values are", selection: $manualPerPortion) {
+            Toggle("Enter nutrition by hand", isOn: $numbers.entersNutrition.animation())
+            if numbers.entersNutrition {
+                Picker("Values are", selection: $numbers.nutritionIsPerPortion) {
                     Text("Per portion").tag(true)
                     Text("Whole batch").tag(false)
                 }
                 .pickerStyle(.segmented)
-                NumberField(title: "Calories", text: $caloriesText, suffix: "kcal")
-                NumberField(title: "Carbohydrates", text: $carbsText, suffix: "g")
-                NumberField(title: "Protein", text: $proteinText, suffix: "g")
-                NumberField(title: "Fat", text: $fatText, suffix: "g")
+                NumberField(title: "Calories", text: $numbers.calories.text, suffix: "kcal")
+                NumberField(title: "Carbohydrates", text: $numbers.carbs.text, suffix: "g")
+                NumberField(title: "Protein", text: $numbers.protein.text, suffix: "g")
+                NumberField(title: "Fat", text: $numbers.fat.text, suffix: "g")
             }
         } header: {
             Text("Nutrition")
@@ -226,29 +215,9 @@ struct MealFormView: View {
     private func save() {
         guard !isSaving else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var manual: NutritionFacts?
-        if entersNutritionManually {
-            for text in [caloriesText, carbsText, proteinText, fatText] where !text.isEmpty {
-                guard let value = NumberInput.double(text), value >= 0 else {
-                    errorMessage = "Nutrition values must be numbers of zero or more."
-                    return
-                }
-            }
-            let entered = NutritionFacts(
-                calories: NumberInput.double(caloriesText),
-                carbs: NumberInput.double(carbsText),
-                protein: NumberInput.double(proteinText),
-                fat: NumberInput.double(fatText)
-            )
-            if manualPerPortion && !entered.isEmpty {
-                guard let portions else {
-                    errorMessage = "Enter the number of portions to use per-portion nutrition."
-                    return
-                }
-                manual = entered.scaled(by: portions)
-            } else {
-                manual = entered
-            }
+        if let problem = numbers.problem(in: mode) {
+            errorMessage = problem
+            return
         }
         isSaving = true
         do {
@@ -257,8 +226,8 @@ struct MealFormView: View {
                     meal,
                     name: trimmed,
                     ingredients: ingredients,
-                    yield: .init(portions: portions, cookedWeightGrams: weight),
-                    manualBatchNutrition: entersNutritionManually ? manual : nil,
+                    yield: numbers.yield,
+                    manualBatchNutrition: numbers.batchNutrition,
                     storageLocation: storage,
                     expirationDate: hasUseByDate ? useByDate : nil,
                     expirationSource: source,
@@ -271,12 +240,12 @@ struct MealFormView: View {
             _ = try MealPrep.makeMeal(
                 name: trimmed,
                 ingredients: ingredients,
-                yield: .init(portions: portions, cookedWeightGrams: weight),
+                yield: numbers.yield,
                 preparedDate: preparedDate,
                 storageLocation: storage,
                 expirationDate: hasUseByDate ? useByDate : nil,
                 expirationSource: source,
-                manualBatchNutrition: manual,
+                manualBatchNutrition: numbers.batchNutrition,
                 notes: notes,
                 in: modelContext
             )
@@ -285,6 +254,67 @@ struct MealFormView: View {
             errorMessage = error.localizedDescription
             isSaving = false
         }
+    }
+}
+
+// The numbers in the meal form: how much it made, and nutrition typed by hand.
+struct MealNumbers {
+    var portions: NumberEntry<Double>
+    var weight: NumberEntry<Double>
+    var entersNutrition = false
+    var nutritionIsPerPortion = true
+    var calories: NumberEntry<Double>
+    var carbs: NumberEntry<Double>
+    var protein: NumberEntry<Double>
+    var fat: NumberEntry<Double>
+
+    // `meal` is the saved meal being corrected, or nil for a new one.
+    // `locale`: the region the numbers are typed in; nil means the phone's.
+    init(meal: PreparedMeal?, locale: Locale? = nil) {
+        portions = NumberEntry(meal?.totalPortions, locale: locale)
+        weight = NumberEntry(meal?.totalWeightGrams, locale: locale)
+        var typed = NutritionFacts.empty
+        if let meal, meal.nutritionSource == .manual {
+            // Typed-in nutrition is shown as the whole-batch values it was saved as.
+            typed = meal.batchNutrition
+            entersNutrition = true
+            nutritionIsPerPortion = false
+        }
+        calories = NumberEntry(typed.calories, locale: locale)
+        carbs = NumberEntry(typed.carbs, locale: locale)
+        protein = NumberEntry(typed.protein, locale: locale)
+        fat = NumberEntry(typed.fat, locale: locale)
+    }
+
+    // A message explaining what's wrong, or nil when the numbers can be saved. Portions and
+    // weight are each checked, so a good one never hides a mistake in the other.
+    // Casual Mode hides the nutrition fields, so it never complains about them.
+    func problem(in mode: AppMode) -> String? {
+        if let problem = portions.problem("Portions", .moreThanZero)
+            ?? weight.problem("Cooked weight", .moreThanZero) { return problem }
+        guard entersNutrition, mode.showsNutrition else { return nil }
+        if let problem = calories.problem("Calories", .zeroOrMore)
+            ?? carbs.problem("Carbohydrates", .zeroOrMore)
+            ?? protein.problem("Protein", .zeroOrMore)
+            ?? fat.problem("Fat", .zeroOrMore) { return problem }
+        if nutritionIsPerPortion && !typedNutrition.isEmpty && portions.value == nil {
+            return "Enter the number of portions to use per-portion nutrition."
+        }
+        return nil
+    }
+
+    var yield: MealPrep.Yield { .init(portions: portions.value, cookedWeightGrams: weight.value) }
+
+    private var typedNutrition: NutritionFacts {
+        NutritionFacts(calories: calories.valueOrSaved, carbs: carbs.valueOrSaved,
+                       protein: protein.valueOrSaved, fat: fat.valueOrSaved)
+    }
+
+    // Typed-in nutrition for the whole batch, or nil when it's worked out from the ingredients.
+    var batchNutrition: NutritionFacts? {
+        guard entersNutrition else { return nil }
+        guard nutritionIsPerPortion else { return typedNutrition }
+        return portions.value.map { typedNutrition.scaled(by: $0) }
     }
 }
 
@@ -299,7 +329,7 @@ struct IngredientPickerSheet: View {
 
     @State private var fromKitchen = true
     @State private var selected: GroceryItem?
-    @State private var amountText = ""
+    @State private var amountEntry = NumberEntry<Double>()
     @State private var unit = MeasureUnit.serving
     @State private var otherName = ""
     @State private var searchText = ""
@@ -322,9 +352,13 @@ struct IngredientPickerSheet: View {
 
     // A message about the amount, or nil when it's fine.
     private var amountProblem: String? {
-        guard let amount = NumberInput.double(amountText), amount > 0 else { return "Enter an amount." }
-        guard fromKitchen, let selected else { return nil }
+        if let problem = amountEntry.problem("Amount", .moreThanZero) { return problem }
+        guard let amount = amountEntry.value, amount > 0 else { return "Enter an amount." }
         do {
+            guard fromKitchen, let selected else {
+                _ = try Quantity.recordable(amount)
+                return nil
+            }
             let milli = try selected.milli(for: amount, unit: unit)
             return milli > selected.remainingAmountMilli ? "Only \(selected.remainingText) left." : nil
         } catch {
@@ -389,7 +423,7 @@ struct IngredientPickerSheet: View {
 
                 Section {
                     AdaptiveStack {
-                        TextField("Amount", text: $amountText)
+                        TextField("Amount", text: $amountEntry.text)
                             .keyboardType(.decimalPad)
                             .accessibilityLabel("Amount")
                         Picker("Unit", selection: $unit) {
@@ -403,7 +437,7 @@ struct IngredientPickerSheet: View {
                 } header: {
                     Text("Amount")
                 } footer: {
-                    if !amountText.isEmpty, let amountProblem {
+                    if !amountEntry.isBlank, let amountProblem {
                         Text(amountProblem).foregroundStyle(.red)
                     }
                 }
@@ -417,7 +451,7 @@ struct IngredientPickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
-                        guard let amount = NumberInput.double(amountText) else { return }
+                        guard let amount = amountEntry.value else { return }
                         let draft = IngredientDraft(
                             name: fromKitchen ? (selected?.displayName ?? "") : otherName.trimmingCharacters(in: .whitespaces),
                             package: fromKitchen ? selected : nil,
@@ -445,17 +479,21 @@ struct IngredientAmountSheet: View {
     let onSave: (Double) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var amountText: String
+    @State private var amountEntry = NumberEntry<Double>()
 
-    init(draft: IngredientDraft, onSave: @escaping (Double) -> Void) {
-        self.draft = draft
-        self.onSave = onSave
-        _amountText = State(initialValue: "")
+    // A message about the amount, or nil when it's blank or fine.
+    private var amountProblem: String? {
+        if let problem = amountEntry.problem("Amount", .moreThanZero) { return problem }
+        guard let amount = amountEntry.value else { return nil }
+        do {
+            _ = try Quantity.recordable(amount)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
-    private var amount: Double? {
-        NumberInput.double(amountText).flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
-    }
+    private var amount: Double? { amountProblem == nil ? amountEntry.value : nil }
 
     // Most this ingredient can be: what's left in its item, plus what this meal already took.
     private var limitText: String? {
@@ -470,7 +508,7 @@ struct IngredientAmountSheet: View {
                 Section {
                     AdaptiveStack {
                         // Starts empty with the current amount as the hint, so typing replaces it.
-                        TextField(NumberInput.text(draft.amount), text: $amountText)
+                        TextField(NumberInput.text(draft.amount), text: $amountEntry.text)
                             .keyboardType(.decimalPad)
                             .accessibilityLabel("Amount")
                         Text(draft.unit.label(for: 2))
@@ -481,8 +519,8 @@ struct IngredientAmountSheet: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Now \(Quantity.text(draft.amount, unit: draft.unit)).")
-                        if !amountText.isEmpty && amount == nil {
-                            Text("Enter an amount greater than zero.").foregroundStyle(.red)
+                        if let amountProblem {
+                            Text(amountProblem).foregroundStyle(.red)
                         } else if let limitText {
                             Text("Up to \(limitText) — what's left in your kitchen plus what this meal already used.")
                         }

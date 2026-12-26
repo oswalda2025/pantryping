@@ -352,7 +352,8 @@ struct MigrationV2Tests {
         #expect(product.calories == 260)
         #expect(product.barcode == nil)
         #expect(product.nutritionSource == nil)
-        #expect(box.remainingText == "279 g · 4.5 servings")
+        // Shown with the phone's own decimal separator.
+        #expect(box.remainingText == "279 g · \(4.5.formatted()) servings")
         #expect(box.price == Decimal(string: "4.99"))
         #expect(box.product === product)
         // V4 fields arrive with safe defaults; nothing else is lost along the way.

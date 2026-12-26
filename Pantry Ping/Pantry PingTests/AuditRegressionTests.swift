@@ -63,17 +63,21 @@ struct AuditRegressionTests {
 
     // MARK: - Number entry
 
-    @Test func commasWorkAsDecimalsOrThousandsWhateverTheRegion() {
-        #expect(NumberInput.double("4,5") == 4.5)
-        #expect(NumberInput.double("0,25") == 0.25)
-        #expect(NumberInput.double("4.5") == 4.5)
-        #expect(NumberInput.double("1,000") == 1000)
-        #expect(NumberInput.double("1,299.50") == 1299.5)
-        #expect(NumberInput.double("") == nil)
-        #expect(NumberInput.double("abc") == nil)
-        #expect(NumberInput.decimal("12,50") == Decimal(string: "12.50"))
-        #expect(NumberInput.decimal("$1,299.00") == Decimal(string: "1299"))
-        #expect(NumberInput.decimal("4.99") == Decimal(string: "4.99"))
+    // Clear text means the same everywhere. "1,000" is a thousand only where commas group
+    // thousands; `NumberParserTests` covers the other regions.
+    @Test(arguments: ["en_US", "de_DE", "fr_FR"])
+    func commasWorkAsDecimalsOrThousandsWhateverTheRegion(region: String) {
+        let locale = Locale(identifier: region)
+        #expect(NumberInput.double("4,5", locale: locale) == 4.5)
+        #expect(NumberInput.double("0,25", locale: locale) == 0.25)
+        #expect(NumberInput.double("4.5", locale: locale) == 4.5)
+        #expect(NumberInput.double("1,000", locale: Locale(identifier: "en_US")) == 1000)
+        #expect(NumberInput.double("1,299.50", locale: locale) == 1299.5)
+        #expect(NumberInput.double("", locale: locale) == nil)
+        #expect(NumberInput.double("abc", locale: locale) == nil)
+        #expect(NumberInput.decimal("12,50", locale: locale) == Decimal(string: "12.50"))
+        #expect(NumberInput.decimal("$1,299.00", locale: locale) == Decimal(string: "1299"))
+        #expect(NumberInput.decimal("4.99", locale: locale) == Decimal(string: "4.99"))
     }
 
     // MARK: - Correcting mistakes

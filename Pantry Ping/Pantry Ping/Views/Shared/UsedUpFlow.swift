@@ -21,8 +21,11 @@ struct ResolvedNotice: Identifiable {
     }
 
     func undo(in context: ModelContext) {
+        // It may have been undone in the Food Log, or deleted, while the banner was showing.
+        func isGone(_ model: any PersistentModel) -> Bool { model.isDeleted || model.modelContext == nil }
+        guard !isGone(item) else { return }
         if let loggedRest {
-            loggedRest.undo(in: context)
+            if !isGone(loggedRest) { loggedRest.undo(in: context) }
         } else {
             item.undoResolve(in: context)
         }
@@ -34,33 +37,55 @@ enum UsedUpFlow {
     // user is asked whether the rest was eaten, so the Food Log isn't short. Casual Mode
     // has no Food Log, so it just marks it.
     static func asksAboutTheRest(_ item: GroceryItem, mode: AppMode) -> Bool {
-        mode == .fitness && item.hasMeaningfulAmount && item.remainingAmountMilli > 0
+        guard mode == .fitness, item.remainingAmountMilli > 0 else { return false }
+        // A plain "1 piece" is only worth a question when it has something to add to the log.
+        return item.hasMeaningfulAmount || !item.nutrition(forMilli: item.remainingAmountMilli).isEmpty
+    }
+
+    static func asksAboutTheRest(_ meal: PreparedMeal, mode: AppMode) -> Bool {
+        mode == .fitness && meal.remainingAmountMilli > 0
+    }
+
+    // Taking everything that's left also marks it Used Up. nil when that has already happened,
+    // e.g. a second tap while the question is closing, so nothing is logged twice.
+    static func logTheRest(of item: GroceryItem) -> UsageEntry? {
+        try? item.use(item.remainingAmountMilli, reason: .ate)
+    }
+
+    static func logTheRest(of meal: PreparedMeal) -> UsageEntry? {
+        try? meal.eat(meal.remainingAmountMilli)
+    }
+
+    // Used Up without logging anything. The amount left stays on record.
+    static func finish(_ item: GroceryItem) {
+        guard item.status == .active else { return }
+        item.finish()
+    }
+
+    static func finish(_ meal: PreparedMeal) {
+        guard meal.status == .active else { return }
+        meal.status = .used
     }
 }
 
-private struct UsedUpQuestion: ViewModifier {
-    @Binding var item: GroceryItem?
-    let onDone: (ResolvedNotice) -> Void
+private struct UsedUpQuestion<Food>: ViewModifier {
+    @Binding var food: Food?
+    let remainingText: (Food) -> String
+    // True when the rest was eaten.
+    let onAnswer: (Food, Bool) -> Void
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
             "Did you eat the rest?",
-            isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }),
+            isPresented: Binding(get: { food != nil }, set: { if !$0 { food = nil } }),
             titleVisibility: .visible,
-            presenting: item
-        ) { item in
-            Button("Yes, Log \(item.remainingText) as Eaten") {
-                // Taking everything that's left also marks it Used Up.
-                let entry = try? item.use(item.remainingAmountMilli, reason: .ate)
-                onDone(ResolvedNotice(item: item, loggedRest: entry))
-            }
-            Button("No, Just Mark Used Up") {
-                item.finish()
-                onDone(ResolvedNotice(item: item))
-            }
+            presenting: food
+        ) { food in
+            Button("Yes, Log \(remainingText(food)) as Eaten") { onAnswer(food, true) }
+            Button("No, Just Mark Used Up") { onAnswer(food, false) }
             Button("Cancel", role: .cancel) {}
-        } message: { item in
-            Text("Pantry Ping still shows \(item.remainingText) left.")
+        } message: { food in
+            Text("Pantry Ping still shows \(remainingText(food)) left.")
         }
     }
 }
@@ -109,7 +134,21 @@ private struct UndoBanner: ViewModifier {
 extension View {
     // Presents the "Did you eat the rest?" question while `item` is set.
     func usedUpQuestion(for item: Binding<GroceryItem?>, onDone: @escaping (ResolvedNotice) -> Void) -> some View {
-        modifier(UsedUpQuestion(item: item, onDone: onDone))
+        modifier(UsedUpQuestion(food: item, remainingText: \.remainingText) { item, ateTheRest in
+            guard item.status == .active else { return }
+            let entry = ateTheRest ? UsedUpFlow.logTheRest(of: item) : nil
+            if entry == nil { UsedUpFlow.finish(item) }
+            onDone(ResolvedNotice(item: item, loggedRest: entry))
+        })
+    }
+
+    // The same question for a prepared meal.
+    func usedUpQuestion(for meal: Binding<PreparedMeal?>, onDone: @escaping () -> Void) -> some View {
+        modifier(UsedUpQuestion(food: meal, remainingText: \.remainingText) { meal, ateTheRest in
+            guard meal.status == .active else { return }
+            if !ateTheRest || UsedUpFlow.logTheRest(of: meal) == nil { UsedUpFlow.finish(meal) }
+            onDone()
+        })
     }
 
     func undoBanner(_ notice: Binding<ResolvedNotice?>) -> some View {

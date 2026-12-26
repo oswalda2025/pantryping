@@ -79,7 +79,7 @@ extension PreparedMeal {
 
     // Base-unit value for a typed amount, treating "portion" as a serving of the batch.
     func milli(for value: Double, unit: MeasureUnit) throws -> Int {
-        guard value > 0, value.isFinite else { throw InventoryError.invalidAmount }
+        guard value > 0, value < Quantity.maximumValue else { throw InventoryError.invalidAmount }
         let base: Double?
         if unit == quantityUnit {
             base = value
@@ -89,9 +89,8 @@ extension PreparedMeal {
             base = converter.toBase(value, from: unit)
         }
         guard let base else { throw InventoryError.noConversion(from: unit) }
-        let milli = Quantity.snapped(Quantity.milli(base), toRemaining: remainingAmountMilli)
-        guard milli > 0 else { throw InventoryError.invalidAmount }
-        return milli
+        return Quantity.snapped(try Quantity.recordable(base), toRemaining: remainingAmountMilli,
+                                uses: (usageEntries ?? []).count)
     }
 
     var canRestoreToKitchen: Bool {
@@ -217,6 +216,17 @@ enum MealPrep {
     struct Yield {
         var portions: Double?
         var cookedWeightGrams: Double?
+
+        // Each number that was given must make sense by itself: a good portion count doesn't
+        // excuse a cooked weight of 0, or the other way round.
+        func check() throws {
+            guard portions != nil || cookedWeightGrams != nil else { throw InventoryError.missingYield }
+            for (name, value) in [("Portions", portions), ("Cooked weight", cookedWeightGrams)] {
+                guard let value else { continue }
+                guard value > 0 else { throw InventoryError.unreadable("\(name) must be more than zero.") }
+                guard value < Quantity.maximumValue else { throw InventoryError.unreadable("\(name) is too large.") }
+            }
+        }
     }
 
     // Checks every ingredient amount FIRST, then takes them out of their packages, so a
@@ -233,9 +243,10 @@ enum MealPrep {
         notes: String,
         in context: ModelContext
     ) throws -> PreparedMeal {
-        let portions = yield.portions.flatMap { $0 > 0 ? $0 : nil }
-        let weight = yield.cookedWeightGrams.flatMap { $0 > 0 ? $0 : nil }
-        guard portions != nil || weight != nil else { throw InventoryError.missingYield }
+        try yield.check()
+        let portions = yield.portions
+        let weight = yield.cookedWeightGrams
+        let starting = try Quantity.recordable(weight ?? portions ?? 1)
 
         // 1. Validate: convert each amount and make sure no package is over-drawn,
         //    even when two ingredients come from the same package.
@@ -243,11 +254,14 @@ enum MealPrep {
         var totalByPackage: [PersistentIdentifier: Int] = [:]
         for draft in ingredients {
             guard let package = draft.package else {
-                guard draft.amount > 0, Quantity.milli(draft.amount) > 0 else { throw InventoryError.invalidAmount }
+                _ = try untrackedMilli(draft)
                 continue
             }
             guard package.status == .active else { throw InventoryError.notActive }
-            let milli = try package.milli(for: draft.amount, unit: draft.unit)
+            // What earlier ingredients already take doesn't count as left, so two halves of one
+            // bag really finish it, even when both halves round up.
+            let left = package.remainingAmountMilli - totalByPackage[package.persistentModelID, default: 0]
+            let milli = try package.milli(for: draft.amount, unit: draft.unit, available: left)
             milliByDraft[draft.id] = milli
             totalByPackage[package.persistentModelID, default: 0] += milli
             if totalByPackage[package.persistentModelID, default: 0] > package.remainingAmountMilli {
@@ -261,8 +275,6 @@ enum MealPrep {
         meal.totalPortions = portions
         meal.totalWeightGrams = weight
         meal.quantityUnitRaw = (weight != nil ? MeasureUnit.gram : MeasureUnit.portion).rawValue
-        let starting = Quantity.milli(weight ?? portions ?? 1)
-        guard starting > 0 else { throw InventoryError.invalidAmount }
         meal.startingAmountMilli = starting
         meal.remainingAmountMilli = starting
         meal.expirationDate = expirationDate.map { CalendarDay.noon($0) }
@@ -332,16 +344,15 @@ extension MealPrep {
 
         // 1. Yield. The unit the meal is tracked in (portions or grams) stays the same,
         //    because what's been eaten was recorded in it.
-        let portions = yield.portions.flatMap { $0 > 0 ? $0 : nil }
-        let weight = yield.cookedWeightGrams.flatMap { $0 > 0 ? $0 : nil }
-        guard portions != nil || weight != nil else { throw InventoryError.missingYield }
+        try yield.check()
+        let portions = yield.portions
+        let weight = yield.cookedWeightGrams
         guard let trackedAmount = meal.quantityUnit == .gram ? weight : portions else {
             throw InventoryError.cantCorrect(meal.quantityUnit == .gram
                 ? "This meal is tracked by its cooked weight, so the weight can't be left blank."
                 : "This meal is tracked by portions, so the number of portions can't be left blank.")
         }
-        let newStarting = Quantity.milli(trackedAmount)
-        guard newStarting > 0 else { throw InventoryError.invalidAmount }
+        let newStarting = try Quantity.recordable(trackedAmount)
         let alreadyGone = meal.startingAmountMilli - meal.remainingAmountMilli
         guard newStarting >= alreadyGone else {
             throw InventoryError.cantCorrect(
@@ -368,43 +379,52 @@ extension MealPrep {
         let current = meal.ingredients ?? []
         let keptIDs = Set(drafts.compactMap { $0.existing?.persistentModelID })
         let removed = current.filter { !keptIDs.contains($0.persistentModelID) }
+        // First, so what they free can be used by the other ingredients.
+        for ingredient in removed {
+            if let package = ingredient.linkedPackage, let entry = ingredient.usageEntry {
+                record(package, -entry.amountMilli)
+            }
+        }
+        // What's in the item after the changes worked out so far.
+        func left(in package: GroceryItem) -> Int {
+            package.remainingAmountMilli - netByPackage[package.persistentModelID, default: 0]
+        }
 
         for draft in drafts {
             if let ingredient = draft.existing {
                 guard ingredient.meal?.persistentModelID == meal.persistentModelID else {
                     throw InventoryError.cantCorrect("\(ingredient.name) belongs to a different meal.")
                 }
+                // An amount nobody changed is left exactly as it is. Converting it again could
+                // round it to "everything that's left" and take food this edit never mentioned.
+                let isUnchanged = Quantity.milli(draft.amount) == ingredient.amountMilli && draft.unit == ingredient.unit
                 if let package = ingredient.linkedPackage, let entry = ingredient.usageEntry {
+                    if isUnchanged { continue }
                     let old = entry.amountMilli
-                    let new = try milli(for: draft, from: package, available: package.remainingAmountMilli + old)
+                    let new = try package.milli(for: draft.amount, unit: draft.unit,
+                                                available: left(in: package) + old)
                     if new != old {
                         amountChanges.append(AmountChange(ingredient: ingredient, entry: entry, newMilli: new))
                         record(package, new - old)
                     }
                 } else if ingredient.fromInventory {
-                    guard Quantity.milli(draft.amount) == ingredient.amountMilli, draft.unit == ingredient.unit else {
+                    guard isUnchanged else {
                         throw InventoryError.cantCorrect(
                             "\(ingredient.name) can't be changed here because it's no longer linked to an item in your kitchen. To fix the amount, undo that use in the item's History.")
                     }
                 } else {
-                    guard draft.amount > 0, Quantity.milli(draft.amount) > 0 else { throw InventoryError.invalidAmount }
+                    if !isUnchanged { _ = try untrackedMilli(draft) }
                     untrackedEdits.append((ingredient, draft))
                 }
             } else if let package = draft.package {
                 guard package.status == .active else {
                     throw InventoryError.cantCorrect("\(package.displayName) is no longer in your kitchen.")
                 }
-                let new = try milli(for: draft, from: package, available: package.remainingAmountMilli)
+                let new = try package.milli(for: draft.amount, unit: draft.unit, available: left(in: package))
                 additions.append((draft, package, new))
                 record(package, new)
             } else {
-                guard draft.amount > 0, Quantity.milli(draft.amount) > 0 else { throw InventoryError.invalidAmount }
-                additions.append((draft, nil, Quantity.milli(draft.amount)))
-            }
-        }
-        for ingredient in removed {
-            if let package = ingredient.linkedPackage, let entry = ingredient.usageEntry {
-                record(package, -entry.amountMilli)
+                additions.append((draft, nil, try untrackedMilli(draft)))
             }
         }
 
@@ -418,7 +438,7 @@ extension MealPrep {
                 guard net <= package.remainingAmountMilli else {
                     throw InventoryError.notEnoughLeft(available: "\(package.displayName): \(package.remainingText)")
                 }
-            } else if net < 0, package.remainingAmountMilli - net > package.startingAmountMilli {
+            } else if net < 0, !package.canTakeBack(-net) {
                 throw InventoryError.cantCorrect(
                     "That would put more back into \(package.displayName) than its package size (\(package.startingText)). Correct that item's amount first.")
             }
@@ -429,7 +449,7 @@ extension MealPrep {
             guard let package = packages[id] else { continue }
             let wasEmpty = package.remainingAmountMilli == 0
             let moved = package.amountText(milli: abs(net))
-            package.remainingAmountMilli -= net
+            package.remainingAmountMilli = min(package.startingAmountMilli, package.remainingAmountMilli - net)
             package.addEvent(.corrected, date: date,
                              detail: "Meal “\(trimmedName)”: \(net > 0 ? "\(moved) more used" : "\(moved) put back")")
             if package.remainingAmountMilli == 0 && package.status == .active {
@@ -510,15 +530,10 @@ extension MealPrep {
         meal.notes = notes
     }
 
-    // A typed amount in an item's stored unit, allowing up to `available`.
-    private static func milli(for draft: IngredientDraft, from package: GroceryItem, available: Int) throws -> Int {
-        guard draft.amount > 0, draft.amount.isFinite else { throw InventoryError.invalidAmount }
-        guard let base = package.converter.toBase(draft.amount, from: draft.unit) else {
-            throw InventoryError.noConversion(from: draft.unit)
-        }
-        let milli = Quantity.snapped(Quantity.milli(base), toRemaining: available)
-        guard milli > 0 else { throw InventoryError.invalidAmount }
-        return milli
+    // The amount of an ingredient that isn't tracked in the kitchen, kept in the unit it was typed in.
+    private static func untrackedMilli(_ draft: IngredientDraft) throws -> Int {
+        guard draft.amount > 0, draft.amount < Quantity.maximumValue else { throw InventoryError.invalidAmount }
+        return try Quantity.recordable(draft.amount)
     }
 }
 
@@ -528,21 +543,62 @@ extension PreparedMeal {
     // "Undo Meal Prep" is for a meal that was recorded by mistake. It's only offered while
     // nothing has been eaten: once some is eaten, the rest is cooked food in your fridge,
     // and putting raw ingredients back would count the same food twice.
-    var canUndoMealPrep: Bool {
-        status == .active
-            && remainingAmountMilli == startingAmountMilli
-            && (usageEntries ?? []).isEmpty
-            && (ingredients ?? []).allSatisfy { !$0.isLockedForCorrection }
-    }
+    var canUndoMealPrep: Bool { undoMealPrepBlocker == nil }
 
-    // Why "Undo Meal Prep" isn't available, or nil when it is.
+    // Why "Undo Meal Prep" isn't available, or nil when it is. This is the only check there is:
+    // `undoMealPrep` uses it too, so an undo that's offered always works.
     var undoMealPrepBlocker: String? {
-        if canUndoMealPrep { return nil }
         if status != .active { return "This meal is no longer in your kitchen." }
         if remainingAmountMilli != startingAmountMilli || !(usageEntries ?? []).isEmpty {
             return "Some of this meal has been eaten, so its ingredients can't go back — the rest is cooked food now."
         }
-        return "Some ingredients are no longer linked to items in your kitchen (recorded before this update, or already put back)."
+        if (ingredients ?? []).contains(where: \.isLockedForCorrection) {
+            return "Some ingredients are no longer linked to items in your kitchen (recorded before this update, or already put back)."
+        }
+        // The package size may have been corrected to a smaller one since the meal was made.
+        // One that has left the kitchen comes first: fixing the others wouldn't help then.
+        let conflicts = amountsToPutBack.filter { !$0.package.canTakeBack($0.milli) }
+        if let (package, milli) = conflicts.first(where: { $0.package.status != .active }) ?? conflicts.first {
+            let conflict = "Putting \(package.amountText(milli: milli)) back into \(package.displayName) would be more than its package size (\(package.startingText))."
+            // Correct Amount only works on food that's still in the kitchen.
+            guard package.status == .active else {
+                return "\(conflict) \(package.displayName) is no longer in your kitchen, so this meal prep can't be undone."
+            }
+            return "\(conflict) Open \(package.displayName), tap Correct Amount, and fix its package size or what's left. Then try again."
+        }
+        return nil
+    }
+
+    // Whether to show the button. Not the same as `canUndoMealPrep`: when only the size of a
+    // package in the kitchen is in the way, the user can fix that, so the button stays and
+    // tapping it says what to do. It's hidden when undoing is out for good.
+    var offersUndoMealPrep: Bool {
+        status == .active && remainingAmountMilli == startingAmountMilli && (usageEntries ?? []).isEmpty
+            && !(ingredients ?? []).contains(where: \.isLockedForCorrection)
+            && amountsToPutBack.allSatisfy { $0.package.status == .active || $0.package.canTakeBack($0.milli) }
+    }
+
+    // What the "Undo Meal Prep" question says. An item that was used up or thrown away since
+    // stays where it is, so its food doesn't come back into the kitchen.
+    var undoMealPrepMessage: String {
+        let gone = amountsToPutBack.map(\.package).filter { package in
+            package.status != .active && !(package.status == .used && package.remainingAmountMilli == 0)
+        }
+        guard !gone.isEmpty else { return "Every ingredient goes back into your kitchen and the meal is removed." }
+        let names = gone.map(\.displayName).formatted(.list(type: .and))
+        return "The ingredients go back into their items and the meal is removed. \(names) \(gone.count == 1 ? "is" : "are") no longer in your kitchen, so that amount only goes back into the item's record in History."
+    }
+
+    // What undoing the meal prep returns, added up per package, because two ingredients can come
+    // from the same one.
+    fileprivate var amountsToPutBack: [(package: GroceryItem, milli: Int)] {
+        var amounts: [PersistentIdentifier: (package: GroceryItem, milli: Int)] = [:]
+        for ingredient in ingredients ?? [] {
+            guard let package = ingredient.linkedPackage, let entry = ingredient.usageEntry else { continue }
+            amounts[package.persistentModelID, default: (package, 0)].milli += entry.amountMilli
+        }
+        // Same order every time, so the message doesn't switch between two packages.
+        return amounts.values.sorted { $0.package.displayName < $1.package.displayName }
     }
 }
 
@@ -550,22 +606,10 @@ extension MealPrep {
     // Puts every kitchen ingredient back exactly as it was taken, then deletes the meal.
     // Checks everything first; on any problem nothing changes.
     static func undoMealPrep(_ meal: PreparedMeal, on date: Date = .now, in context: ModelContext) throws {
-        guard meal.canUndoMealPrep else {
-            throw InventoryError.cantCorrect(meal.undoMealPrepBlocker ?? "This meal prep can't be undone.")
-        }
-        var returnByPackage: [PersistentIdentifier: (package: GroceryItem, milli: Int)] = [:]
-        for ingredient in meal.ingredients ?? [] {
-            guard let package = ingredient.linkedPackage, let entry = ingredient.usageEntry else { continue }
-            returnByPackage[package.persistentModelID, default: (package, 0)].milli += entry.amountMilli
-        }
-        for (package, milli) in returnByPackage.values
-        where package.remainingAmountMilli + milli > package.startingAmountMilli {
-            throw InventoryError.cantCorrect(
-                "That would put more back into \(package.displayName) than its package size (\(package.startingText)). Correct that item's amount first.")
-        }
-        for (package, milli) in returnByPackage.values {
+        if let blocker = meal.undoMealPrepBlocker { throw InventoryError.cantCorrect(blocker) }
+        for (package, milli) in meal.amountsToPutBack {
             let wasEmpty = package.remainingAmountMilli == 0
-            package.remainingAmountMilli += milli
+            package.remainingAmountMilli = min(package.startingAmountMilli, package.remainingAmountMilli + milli)
             package.addEvent(.corrected, date: date,
                              detail: "Meal prep “\(meal.name)” undone: \(package.amountText(milli: milli)) put back")
             if wasEmpty && package.status == .used {

@@ -12,8 +12,8 @@ struct CorrectAmountSheet: View {
     let item: GroceryItem
 
     @Environment(\.dismiss) private var dismiss
-    @State private var amountText = ""
-    @State private var sizeText = ""
+    @State private var amount = NumberEntry<Double>()
+    @State private var packageSize = NumberEntry<Double>()
     @State private var unit: MeasureUnit
     @State private var errorMessage: String?
     @ScaledMetric(relativeTo: .body) private var fieldWidth = 90
@@ -30,25 +30,13 @@ struct CorrectAmountSheet: View {
         return units
     }
 
-    // The typed amount left, or the reason it can't be used.
-    private var remaining: Result<Int, InventoryError>? {
-        parse(amountText)
-    }
+    // The typed amount left, or the reason it can't be used. nil when nothing was typed.
+    private var remaining: Result<Int, InventoryError>? { parse(amount, "Actually left") }
 
-    private var size: Result<Int, InventoryError>? {
-        parse(sizeText)
-    }
+    private var size: Result<Int, InventoryError>? { parse(packageSize, "Package size") }
 
-    private func parse(_ text: String) -> Result<Int, InventoryError>? {
-        guard !text.isEmpty else { return nil }
-        guard let value = NumberInput.double(text) else { return .failure(.invalidAmount) }
-        do {
-            return .success(try item.correctionMilli(for: value, unit: unit))
-        } catch let error as InventoryError {
-            return .failure(error)
-        } catch {
-            return .failure(.invalidAmount)
-        }
+    private func parse(_ entry: NumberEntry<Double>, _ name: String) -> Result<Int, InventoryError>? {
+        entry.isBlank ? nil : entry.milli(name) { try item.correctionMilli(for: $0, unit: unit) }
     }
 
     private var problem: String? {
@@ -79,7 +67,7 @@ struct CorrectAmountSheet: View {
                     FormRowLayout {
                         Text("Actually left")
                     } value: {
-                        TextField(Quantity.number(Quantity.value(item.remainingAmountMilli), maxFractionDigits: 2), text: $amountText)
+                        TextField(NumberInput.text(item.remainingAmount), text: $amount.text)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .frame(maxWidth: fieldWidth)
@@ -89,7 +77,7 @@ struct CorrectAmountSheet: View {
                     FormRowLayout {
                         Text("Package size")
                     } value: {
-                        TextField("Unchanged", text: $sizeText)
+                        TextField("Unchanged", text: $packageSize.text)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .frame(maxWidth: fieldWidth)

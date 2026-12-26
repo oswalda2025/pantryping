@@ -79,9 +79,16 @@ extension Product {
         guard let servingSize, let servingUnit, servingSize > 0, servingUnit.dimension != .serving else { return }
         let base = servingUnit.baseUnit
         let perServing = servingSize * servingUnit.factorToBase / base.factorToBase
-        func convert(_ milli: Int) -> Int { Quantity.milli(Quantity.value(milli) * perServing) }
+        // Never 0 for food that's really there: a trace stays the smallest amount there is.
+        func convert(_ milli: Int) -> Int {
+            milli > 0 ? max(1, Quantity.milli(Quantity.value(milli) * perServing)) : milli
+        }
 
         for package in packages ?? [] where package.quantityUnit == .serving {
+            // Too many grams to store: it stays in servings. An impossible size is better kept
+            // as it was typed than turned into an empty package.
+            let largest = (package.usageEntries ?? []).map(\.amountMilli).reduce(package.startingAmountMilli, max)
+            guard Quantity.value(largest) * perServing < Quantity.maximumValue else { continue }
             let before = package.startingText
             package.startingAmountMilli = convert(package.startingAmountMilli)
             package.remainingAmountMilli = min(convert(package.remainingAmountMilli), package.startingAmountMilli)
@@ -137,13 +144,12 @@ extension Product {
         storageLocation: StorageLocation,
         notes: String = ""
     ) throws -> GroceryItem {
-        guard amount > 0, amount.isFinite else { throw InventoryError.invalidAmount }
+        guard amount > 0, amount < Quantity.maximumValue else { throw InventoryError.invalidAmount }
         let baseUnit = try packageBaseUnit(forEnteredUnit: unit)
         guard let baseAmount = converter(baseUnit: baseUnit).toBase(amount, from: unit) else {
             throw InventoryError.noConversion(from: unit)
         }
-        let milli = Quantity.milli(baseAmount)
-        guard milli > 0 else { throw InventoryError.invalidAmount }
+        let milli = try Quantity.recordable(baseAmount)
 
         let package = GroceryItem(
             name: name,

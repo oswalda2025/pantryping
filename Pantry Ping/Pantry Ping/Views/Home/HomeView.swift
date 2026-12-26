@@ -14,8 +14,9 @@ struct HomeView: View {
     @Query(filter: #Predicate<GroceryItem> { $0.statusRaw == "active" })
     private var groceries: [GroceryItem]
 
-    @Environment(\.modelContext) private var modelContext
     @Environment(\.now) private var now
+    // Missing only in previews.
+    @Environment(SampleKitchen.self) private var sampleKitchen: SampleKitchen?
     @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     // nil means "All locations".
@@ -182,7 +183,7 @@ struct HomeView: View {
                 Text("Tap + to add what you bought, and Pantry Ping will tell you what to use first.")
             } actions: {
                 Button("Try Sample Items") {
-                    SampleData.insertSampleGroceries(into: modelContext, now: now)
+                    sampleKitchen?.enter(now: now)
                 }
             }
         } else if sections.isEmpty {

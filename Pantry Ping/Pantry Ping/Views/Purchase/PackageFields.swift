@@ -7,9 +7,9 @@ import SwiftUI
 
 // The details of ONE purchased package: its size, price, dates, and where it's stored.
 struct PackageDraft {
-    var amountText = "1"
+    private(set) var amountEntry: NumberEntry<Double>
     var unit = MeasureUnit.piece
-    var priceText = ""
+    private(set) var priceEntry: NumberEntry<Decimal>
     // Off means "I don't know when I bought it": the package saves the purchase date as unknown.
     var hasPurchaseDate = true
     var purchaseDate = Date.now
@@ -23,8 +23,14 @@ struct PackageDraft {
     // expires, so both dates start empty and at least one must be entered before saving.
     var requiresADate = false
 
+    // What `followServings` last filled in, so it knows the size wasn't edited by hand.
+    private(set) var filledAmountText: String?
+
     // Starts from the product's usual package size, when it's known.
-    init(product: Product?, afterScan: Bool = false) {
+    // `locale`: the region the numbers are typed in; nil means the phone's.
+    init(product: Product?, afterScan: Bool = false, locale: Locale? = nil) {
+        amountEntry = NumberEntry(1, locale: locale)
+        priceEntry = NumberEntry(locale: locale)
         let lastLocation = UserDefaults.standard.string(forKey: "lastStorageLocation")
         storageLocation = lastLocation.flatMap(StorageLocation.init(rawValue:)) ?? .fridge
         if afterScan {
@@ -32,7 +38,8 @@ struct PackageDraft {
             hasPurchaseDate = false
         }
         if let servings = product?.servingsPerPackage {
-            amountText = NumberInput.text(servings)
+            // Left alone, it's the exact saved number even when the text is rounded.
+            amountEntry = NumberEntry(servings, locale: locale)
             unit = .serving
         } else if let servingUnit = product?.servingUnit, product?.servingSize != nil {
             // Default to the serving's own kind of unit (e.g. grams) so the size can be typed directly.
@@ -44,8 +51,12 @@ struct PackageDraft {
     static let missingDateMessage =
         "Enter when you bought this item, or its use-by date if you don't know when you bought it."
 
-    var amount: Double? { NumberInput.double(amountText) }
-    var price: Decimal? { NumberInput.decimal(priceText) }
+    // What the text fields edit.
+    var amountText: String { get { amountEntry.text } set { amountEntry.text = newValue } }
+    var priceText: String { get { priceEntry.text } set { priceEntry.text = newValue } }
+
+    var amount: Double? { amountEntry.value }
+    var price: Decimal? { priceEntry.value }
     var expirationDate: Date? { hasUseByDate ? useByDate : nil }
     // nil = not entered; saved as an unknown purchase date, never as today.
     var confirmedPurchaseDate: Date? { hasPurchaseDate ? purchaseDate : nil }
@@ -56,9 +67,55 @@ struct PackageDraft {
 
     var problem: String? {
         if isMissingADate { return Self.missingDateMessage }
-        guard let amount, amount > 0 else { return "Enter the package size." }
-        if !priceText.isEmpty && price == nil { return "Enter the price as a number." }
-        return nil
+        if amountEntry.isBlank { return "Enter the package size." }
+        if let problem = amountEntry.problem("Package size", .moreThanZero) { return problem }
+        // Also for a size nobody typed, because a new package can't be empty.
+        guard let amount, amount > 0 else { return "Package size must be more than zero." }
+        return priceEntry.problem("Price", .zeroOrMore)
+    }
+
+    // Uses the package size a barcode lookup found, when it's in the same kind of unit as the
+    // serving (e.g. 510 g of 39 g servings). Otherwise the size is left for the user to enter.
+    mutating func prefill(from lookup: FoodLookupResult) {
+        if let amount = lookup.packageAmount, let unit = lookup.packageUnit,
+           unit.dimension == lookup.servingUnit.dimension {
+            amountEntry = NumberEntry(amount, like: amountEntry)
+            self.unit = unit
+        } else {
+            amountText = ""
+            unit = .serving
+        }
+    }
+
+    // When "servings per package" is typed and the package size hasn't been edited by hand,
+    // fills it in so the user doesn't type it twice. It keeps following along as more digits
+    // are typed ("5" → "50").
+    mutating func followServings(_ servings: NumberEntry<Double>) {
+        let untouched = filledAmountText == nil
+            ? ((amountText == "1" && unit == .piece) || amountText.isEmpty)
+            : amountText == filledAmountText
+        guard untouched else { return }
+        if servings.value != nil {
+            // The whole entry, so the size is read exactly as the servings are.
+            amountEntry = servings
+            unit = .serving
+            filledAmountText = servings.text
+        } else if filledAmountText != nil {
+            // Servings per package was cleared, so the size it filled in no longer applies.
+            amountText = ""
+            filledAmountText = nil
+        }
+    }
+
+    // Typing a serving size (e.g. 62 g) changes which units make sense. Rather than silently
+    // turning the default "1 piece" into "1 serving", asks for the real size.
+    mutating func followUnits(_ units: [MeasureUnit], product: ProductDraft) {
+        guard !units.contains(unit) else { return }
+        let weightOrVolume = product.servingSize != nil ? product.servingUnit.baseUnit : nil
+        unit = weightOrVolume.flatMap { units.contains($0) ? $0 : nil } ?? .serving
+        if amountText == "1" && filledAmountText == nil {
+            amountText = ""
+        }
     }
 
     static func rememberLocation(_ location: StorageLocation) {

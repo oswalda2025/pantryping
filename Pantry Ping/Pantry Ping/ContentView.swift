@@ -15,15 +15,23 @@ struct ContentView: View {
     // @Environment reads values the system provides — here, whether the app is on screen.
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
+    // Missing only in previews.
+    @Environment(SampleKitchen.self) private var sampleKitchen: SampleKitchen?
 
     @AppStorage("remindersEnabled") private var remindersEnabled = true
     @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
     // True when the saved database couldn't be opened this launch (see DatabaseLoader).
-    @State private var isShowingDatabaseProblem = DatabaseLoader.failedStoreURL != nil
+    @State private var isShowingDatabaseProblem: Bool
     @State private var isConfirmingFreshStart = false
     @State private var freshStartResult: (title: String, message: String)?
     // False until the welcome flow (name + who it's for) has been completed once.
     @AppStorage(ProfileKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
+
+    // `announcesDatabaseProblem` is false after a visit to the sample kitchen: the problem was
+    // already explained this launch, and the notice above the tabs stays.
+    init(announcesDatabaseProblem: Bool = true) {
+        _isShowingDatabaseProblem = State(initialValue: announcesDatabaseProblem && DatabaseLoader.failedStoreURL != nil)
+    }
 
     // Active groceries and meals with a date — the only ones reminders care about.
     // Finished or thrown-away items drop out of these queries, which stops their reminders.
@@ -42,12 +50,22 @@ struct ContentView: View {
         VStack(spacing: 0) {
             // The alert below is easy to dismiss and forget, so this stays while nothing is kept.
             // It sits above the tabs rather than over them, where it would cover the toolbar.
-            if DatabaseLoader.failedStoreURL != nil {
+            if let sampleKitchen, sampleKitchen.isOpen {
+                AdaptiveStack {
+                    Label("Sample kitchen: food changes aren't saved.", systemImage: "info.circle.fill")
+                    Button { sampleKitchen.exit() } label: {
+                        // 44 points: the smallest size that's easy to tap.
+                        Text("Exit").fontWeight(.semibold)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(.rect)
+                    }
+                    .accessibilityLabel("Exit Sample Kitchen")
+                }
+                .noticeStyle()
+            } else if DatabaseLoader.failedStoreURL != nil {
                 Label("Temporary kitchen: changes won't be saved.", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote.weight(.medium))
-                    .padding(8)
-                    .frame(maxWidth: .infinity)
-                    .background(.yellow.opacity(0.3))
+                    .padding(.vertical, 8)
+                    .noticeStyle()
             }
             tabs
         }
@@ -96,7 +114,8 @@ struct ContentView: View {
         .task {
             while !Task.isCancelled {
                 ChangeSaver.shared.saveAutomatically(modelContext)
-                ChangeSaver.shared.showAlertIfNeeded(for: modelContext)
+                // Nothing in the sample kitchen is kept, so there's nothing to warn about.
+                if !isSampleKitchen { ChangeSaver.shared.showAlertIfNeeded(for: modelContext) }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -150,9 +169,13 @@ struct ContentView: View {
         }
     }
 
-    // False when the saved database couldn't be opened, or opened but couldn't be read.
+    private var isSampleKitchen: Bool { sampleKitchen?.isOpen == true }
+
+    // False when the saved database couldn't be opened, or opened but couldn't be read. Also
+    // false in the sample kitchen: reminders are about real food, so the ones already scheduled
+    // stay as they are during a visit, and are brought up to date after leaving.
     private var databaseIsReadable: Bool {
-        DatabaseLoader.failedStoreURL == nil && _datedGroceries.fetchError == nil && _datedMeals.fetchError == nil
+        !isSampleKitchen && DatabaseLoader.failedStoreURL == nil && _datedGroceries.fetchError == nil && _datedMeals.fetchError == nil
     }
 
     private func updateReminders() async {
@@ -163,6 +186,16 @@ struct ContentView: View {
             _ = await ExpirationReminders.requestAuthorizationIfNeeded()
         }
         await ExpirationReminders.refresh(for: reminderItems, enabled: remindersEnabled, databaseIsReadable: databaseIsReadable)
+    }
+}
+
+private extension View {
+    // The strip above the tabs.
+    func noticeStyle() -> some View {
+        font(.footnote.weight(.medium))
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .background(.yellow.opacity(0.3))
     }
 }
 

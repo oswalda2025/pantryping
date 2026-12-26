@@ -22,13 +22,29 @@ enum Quantity {
         return Int((value * scale).rounded())
     }
 
+    // Milli-units for an amount above zero, or an error when it can't be recorded. `milli`
+    // gives 0 for one that's too small or too large, and 0 must never stand for real food.
+    static func recordable(_ base: Double) throws -> Int {
+        let milli = milli(base)
+        guard milli > 0 else { throw base < 1 ? InventoryError.tooSmall : .tooLarge }
+        return milli
+    }
+
     // Converting "1 portion" of a 3-portion meal gives 333.333…, so three portions would
     // leave 0.001 behind forever. An amount within a hair of what's left means "the rest".
-    // The tolerance grows with the amount (0.05%, at least 0.005 units), because unit
-    // conversion rounds bigger amounts more: the 16th 1-oz serving of a 16-oz package is
-    // 28.350 g, but only 28.342 g is left.
-    static func snapped(_ milli: Int, toRemaining remaining: Int) -> Int {
-        let tolerance = max(5, milli / 2000)
+    // The tolerance grows with the amount (0.05%, at least 0.005 units), so typing the rounded
+    // amount a screen shows also means the rest.
+    // Every use is also rounded by up to half a milli-unit, and those errors add up: the 48th
+    // 1-oz serving of a 3-lb bag is 28.350 g, but only 28.327 g is left. So `uses`, the number
+    // already taken out, widens it by half a milli-unit each. That part never passes a quarter
+    // of the amount, so after hundreds of uses a small one still isn't taken for the rest.
+    // Check that `milli` is more than 0 first: rounded to nothing, it isn't "the rest".
+    static func snapped(_ milli: Int, toRemaining remaining: Int, uses: Int) -> Int {
+        // Nothing is left, so there is no "rest" for it to be.
+        guard remaining > 0 else { return milli }
+        // The package size and this amount are rounded too, hence the 2.
+        let drift = min((uses + 2) / 2, milli / 4)
+        let tolerance = max(5, milli / 2000, drift)
         return abs(milli - remaining) <= tolerance ? remaining : milli
     }
 

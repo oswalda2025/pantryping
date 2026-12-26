@@ -131,15 +131,30 @@ struct ScanBarcodeView: View {
 
     // Asks for camera access the first time, then decides what the screen can offer.
     static func checkCamera() async -> CameraState {
-        guard DataScannerViewController.isSupported else { return .unavailable }
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .notDetermined:
-            let granted = await AVCaptureDevice.requestAccess(for: .video)
-            return granted && DataScannerViewController.isAvailable ? .ready : .denied
-        case .authorized:
-            return DataScannerViewController.isAvailable ? .ready : .unavailable
-        default:
+        let isSupported = DataScannerViewController.isSupported
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        var granted = false
+        if isSupported && status == .notDetermined {
+            granted = await AVCaptureDevice.requestAccess(for: .video)
+        }
+        // Read last: the scanner isn't available until access is granted.
+        return cameraState(isSupported: isSupported, status: status, granted: granted,
+                           isAvailable: DataScannerViewController.isAvailable)
+    }
+
+    // `granted` is the answer to the permission question, asked only while `status` is
+    // `.notDetermined`. "Camera access is off" is only for access that was refused: sending
+    // someone to Settings doesn't help when the scanner itself can't run.
+    static func cameraState(isSupported: Bool, status: AVAuthorizationStatus, granted: Bool,
+                            isAvailable: Bool) -> CameraState {
+        guard isSupported else { return .unavailable }
+        switch status {
+        case .notDetermined where !granted, .denied, .restricted:
             return .denied
+        case .notDetermined, .authorized:
+            return isAvailable ? .ready : .unavailable
+        @unknown default:
+            return .unavailable
         }
     }
 

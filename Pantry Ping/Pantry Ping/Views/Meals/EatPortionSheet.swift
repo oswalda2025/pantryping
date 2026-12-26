@@ -11,7 +11,7 @@ struct EatPortionSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
-    @State private var amountText: String
+    @State private var amount: NumberEntry<Double>
     @State private var unit: MeasureUnit
     @State private var date = Date.now
     @State private var errorMessage: String?
@@ -23,21 +23,12 @@ struct EatPortionSheet: View {
         let firstUnit = meal.enterableUnits.first ?? meal.quantityUnit
         _unit = State(initialValue: firstUnit)
         // One portion is the common case; weights start empty.
-        _amountText = State(initialValue: firstUnit == .portion ? "1" : "")
+        _amount = State(initialValue: NumberEntry(firstUnit == .portion ? 1 : nil))
     }
 
     private var parsedMilli: Result<Int, InventoryError> {
-        guard let value = NumberInput.double(amountText) else { return .failure(.invalidAmount) }
-        do {
-            let milli = try meal.milli(for: value, unit: unit)
-            guard milli <= meal.remainingAmountMilli else {
-                return .failure(.notEnoughLeft(available: meal.remainingText))
-            }
-            return .success(milli)
-        } catch let error as InventoryError {
-            return .failure(error)
-        } catch {
-            return .failure(.invalidAmount)
+        amount.milli(left: meal.remainingAmountMilli, leftText: meal.remainingText) {
+            try meal.milli(for: $0, unit: unit)
         }
     }
 
@@ -51,7 +42,7 @@ struct EatPortionSheet: View {
             Form {
                 Section {
                     AdaptiveStack {
-                        TextField("Amount", text: $amountText)
+                        TextField("Amount", text: $amount.text)
                             .keyboardType(.decimalPad)
                             .accessibilityLabel("Amount")
                         Picker("Unit", selection: $unit) {
@@ -69,8 +60,8 @@ struct EatPortionSheet: View {
                     case .success(let milli):
                         Text("Leaves \(meal.amountText(milli: meal.remainingAmountMilli - milli)).")
                     case .failure(let error):
-                        Text(amountText.isEmpty ? "\(meal.remainingText) left." : error.localizedDescription)
-                            .foregroundStyle(amountText.isEmpty ? Color.secondary : Color.red)
+                        Text(amount.isBlank ? "\(meal.remainingText) left." : error.localizedDescription)
+                            .foregroundStyle(amount.isBlank ? Color.secondary : Color.red)
                     }
                 }
 

@@ -91,7 +91,8 @@ struct MigrationV3Tests {
         #expect(product.nutritionSource == .usda)
         #expect(product.photoData == photo)
         // Packages: amounts, dates, price, links, history — and the purchase date stays known.
-        #expect(box.remainingText == "148 g · 2.39 servings")
+        // Shown with the phone's own decimal separator.
+        #expect(box.remainingText == "148 g · \(2.39.formatted()) servings")
         #expect(box.purchaseDate == bought && box.purchaseDateKnown)
         #expect(box.knownPurchaseDate == bought)
         #expect(box.expirationDate == useBy && box.originalExpirationDate == useBy)
@@ -184,7 +185,8 @@ struct AmountCorrectionTests {
         #expect((pack.usageEntries ?? []).isEmpty)
         #expect(try context.fetch(FetchDescriptor<UsageEntry>()).isEmpty)
         let correction = try #require(pack.events?.first { $0.kindRaw == FoodEventKind.corrected.rawValue })
-        #expect(correction.detail == "Amount left: 500 g · 5 servings → 347 g · 3.47 servings")
+        // Shown with the phone's own decimal separator.
+        #expect(correction.detail == "Amount left: 500 g · 5 servings → 347 g · \(3.47.formatted()) servings")
     }
 
     @Test func correctingToZeroMeansNothingIsLeft() throws {

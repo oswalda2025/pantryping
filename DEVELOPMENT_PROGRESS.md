@@ -6,10 +6,10 @@ Read this first when resuming. It records where development stands, what was dec
 
 | | |
 | --- | --- |
-| **Branch** | `dev/v4-modes-meals`, created from `main` @ `ee3affb`. **Not pushed, not merged.** |
+| **Branch** | `fix/p1-high-priority` (local), on top of `fix/p0-launch-blockers` (pushed) and `dev/v4-modes-meals`. `main` is still `ee3affb`. |
 | **Database** | SchemaV4 (lightweight from V3). On-disk upgrade tests cover V1, V2 and V3 → V4. |
 | **Milestones 0–7** | Done (see the table below). |
-| **Milestone 8** | Done on the simulator: full suite green in one clean run, 0 warnings, 0 analyzer issues, dark mode and largest text checked. Waiting on the owner's iPhone checks before merging. |
+| **Milestone 8** | Done on the simulator: full suite green in one clean run, 0 warnings, 0 analyzer issues, dark mode and largest text checked (before the P0 and P1 fixes). Waiting on the owner's iPhone checks before merging. |
 | **Governing documents** | `../Constitution/Pantry-Ping-Constitution copy.pdf` (v1.0; needs amending, see Known issues) and `README.md`. |
 
 ## Owner decisions (confirmed 2026-10-20)
@@ -63,7 +63,7 @@ Read this first when resuming. It records where development stands, what was dec
 
 | Check | Status |
 | --- | --- |
-| Camera scanning after a fresh install | ✅ owner confirmed it works |
+| Camera scanning after a fresh install | ✅ owner confirmed it works, before the 2026-12-26 camera change; check again |
 | 9 AM reminder arrives; marking that item Used Up removes it from Notification Center | owner will check tomorrow |
 | Install this build over existing data: items, meals and log intact (V3 → V4 upgrade) | after the changes above |
 | Casual Mode feels right in daily use | after the changes above |
@@ -77,13 +77,30 @@ Read this first when resuming. It records where development stands, what was dec
 | Quantity when adding | "How many" stepper (1–20) on New Item / Buy Again, including after a scan. `Product.makePackages(count:)` makes N independent packages through `makePackage`, all validated before any are created. |
 | Long-shelf-life dates | `UseByShortcut`: Today, +3 days, +1 week, +2 weeks, 1 month+, 3 months+ (calendar months). These are entered dates, never "suggested". Shared by the add forms and Edit. |
 
+## High-priority fixes (2026-12-26, branch `fix/p1-high-priority`)
+
+| Topic | What changed |
+| --- | --- |
+| Numbers | Every number field reads and shows numbers the way the phone's region does (`NumberInput`, `NumberEntry`). Text that could mean two numbers is refused, never guessed. Untouched fields save the exact stored value. |
+| Stock | The last serving of a big bag can always be used, and two halves of one bag can go into one meal. An amount that can't be stored is refused instead of marking the item Used Up. |
+| Meals | Editing one thing never moves other food. Undo Meal Prep runs before the screen closes and says why when it can't. Used Up asks "Did you eat the rest?" for meals too. |
+| Undoing a use | The question says how much really goes back. |
+| Past-date ingredients | Warned about wherever the meal is stored (see Known issues for one gap). Leftovers, thawed food and raw meat past their date get no suggested use-by date. |
+| Samples | "Try Sample Items" opens a separate in-memory kitchen (`SampleKitchen`). Real food and history are never touched. Settings are shared. |
+| Camera | "Camera access is off" only appears when access was refused. |
+
+Test totals: **unit 278/278** (default region and German) · **UI 55/55 in one run** · Release build succeeds, 0 compiler warnings. The camera permission request still needs a fresh-install check on an iPhone.
+
 ## Known issues / not done
 
+- A meal's "past their date" warning comes from its ingredients' current dates. If the item is deleted or gets a new date later, the warning is gone when the meal is edited. Keeping it would need a stored field (SchemaV5).
+- Package sizes with three decimals on a scanned label, such as "16.907 fl oz", are left blank for the user to type, because the database doesn't say which region wrote them.
+- A barcode *typed* in Arabic, Persian or Hindi digits isn't converted to 0-9, so its lookup finds nothing. Scanning is unaffected.
 - At the largest accessibility text size, the Kitchen's large title overlaps its toolbar buttons and the Settings "Set up for" picker truncates its value. Both are standard iOS controls; left as is.
-- The UI-test launch arguments (`-uiTesting`, `-stubFoodLookup`, …) are still compiled into release builds (AUD-36). iOS users can't pass launch arguments, so this is harmless.
+- The UI-test launch arguments (`-uiTesting`, `-stubFoodLookup`, …) are ignored in release builds (`TestArguments`), though their code is still compiled in (AUD-36).
 - **AUD-34:** the household type still only changes onboarding tips.
 - **AUD-35, AUD-36:** low-priority tech debt.
-- The **constitution PDF** still describes SchemaV3, the old wording, and open D1–D5/D7. It needs amending by the owner.
+- The **constitution PDF** still describes SchemaV3, the old wording, and open D1–D5/D7. It needs amending by the owner, and so does Article 10: numbers now follow the phone's region instead of one rule everywhere.
 
 ## Commits on `dev/v4-modes-meals`
 
@@ -96,7 +113,7 @@ Read this first when resuming. It records where development stands, what was dec
 
 ## Next action
 
-The owner does the iPhone checks: reminders, then either upgrading existing data or clearing it, then Casual Mode. Then merge into `main` using the plan below. Overnight report: `../Pantry-Ping-Overnight-Report.pdf`.
+The owner does the iPhone checks on the `fix/p1-high-priority` build: camera permission and scanning (changed since the last check), reminders, then either upgrading existing data or clearing it, then Casual Mode. Then merge into `main` using the plan below, which was written for `dev/v4-modes-meals`; the P0 and P1 branches sit on top of it. Overnight report: `../Pantry-Ping-Overnight-Report.pdf`.
 
 ## Merge plan (recommended)
 

@@ -81,7 +81,8 @@ struct InventoryTests {
         let entry = try box.use(try box.milli(for: 31, unit: .gram), reason: .ate)
         #expect(box.remainingAmountMilli == 279_000)
         #expect(box.remainingServings == 4.5)
-        #expect(box.remainingText == "279 g · 4.5 servings")
+        // Shown with the phone's own decimal separator.
+        #expect(box.remainingText == "279 g · \(4.5.formatted()) servings")
         // Half a serving of 260 kcal.
         #expect(entry.calories == 130)
         #expect(entry.protein == 5)
@@ -100,7 +101,8 @@ struct InventoryTests {
         let box = try buyBox(of: makeGranola())
         try box.use(try box.milli(for: 0.25, unit: .serving), reason: .ate)
         #expect(box.remainingAmountMilli == 294_500)
-        #expect(box.remainingText == "294.5 g · 4.75 servings")
+        // Shown with the phone's own decimal separator.
+        #expect(box.remainingText == "\(294.5.formatted()) g · \(4.75.formatted()) servings")
     }
 
     @Test func cannotUseMoreThanRemainsOrANonPositiveAmount() throws {
