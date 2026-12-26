@@ -6,7 +6,7 @@
 import SwiftUI
 
 // Shown on first launch: welcome → your name → who it's for → Casual or Fitness.
-// Everything is saved on this device only; there's no account or password.
+// Everything is saved on this iPhone; there's no account or password.
 struct OnboardingView: View {
     // @AppStorage reads and writes a value in UserDefaults, and redraws when it changes.
     @AppStorage(ProfileKeys.name) private var savedName = ""
@@ -52,7 +52,7 @@ struct OnboardingView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .defaultScrollAnchor(.center)
-            Label("Your data stays on this iPhone. No account needed.", systemImage: "lock.fill")
+            Label("No account needed. Your food list is saved on this iPhone.", systemImage: "lock.fill")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             primaryButton("Get Started") { step = .name }
@@ -231,6 +231,8 @@ struct OnboardingView: View {
         savedName = trimmedName
         savedHousehold = household.rawValue
         savedMode = mode
+        // iOS keeps Keychain items when an app is deleted, so a key from an earlier install goes now.
+        USDAKeyStore.shared.save("")
         // Setting this last closes the onboarding screen.
         hasCompletedOnboarding = true
     }

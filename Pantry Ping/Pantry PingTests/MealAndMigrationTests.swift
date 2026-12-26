@@ -288,7 +288,7 @@ struct DatabaseRecoveryTests {
         #expect(DatabaseLoader.failedStoreURL == url)
 
         // Only an explicit "Start Fresh" sets it aside — renamed, never deleted.
-        let backup = try #require(DatabaseLoader.moveAsideForFreshStart())
+        let backup = try DatabaseLoader.moveAsideForFreshStart()
         #expect(!FileManager.default.fileExists(atPath: url.path))
         #expect(try Data(contentsOf: folder.appending(path: backup)) == original)
     }

@@ -23,7 +23,8 @@ enum Money {
 // Empty text means "not entered" (nil), which is different from 0.
 enum NumberInput {
     static func double(_ text: String) -> Double? {
-        normalized(text).flatMap(Double.init)
+        // Swift also reads "inf" and "nan" as numbers; no amount of food is either.
+        normalized(text).flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil }
     }
 
     // Money is parsed into Decimal so cents stay exact.

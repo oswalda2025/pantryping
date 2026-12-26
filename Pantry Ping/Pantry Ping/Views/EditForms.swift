@@ -22,6 +22,10 @@ struct EditPackageView: View {
     @State private var useByDate: Date
     @State private var notes: String
     @State private var errorMessage: String?
+    // Only asked when food leaves the freezer without ever having been marked Frozen.
+    @State private var wasFrozen = true
+    @State private var dateRule: FreezerDateRule
+    @Environment(\.now) private var now
     @ScaledMetric(relativeTo: .body) private var priceWidth = 90
 
     // `_name = State(initialValue:)` sets a @State property's starting value from the item.
@@ -34,6 +38,18 @@ struct EditPackageView: View {
         _hasUseByDate = State(initialValue: item.expirationDate != nil)
         _useByDate = State(initialValue: item.expirationDate ?? .now)
         _notes = State(initialValue: item.notes)
+        _dateRule = State(initialValue: FreezerDateRule(savedDate: item.expirationDate))
+    }
+
+    // What the picked location does to the food (freezing or thawing it), if anything.
+    private var newState: FoodState? {
+        let state = item.stateChange(movingTo: location)
+        return state == .thawed && item.isInFreezerWithoutBeingFrozen && !wasFrozen ? nil : state
+    }
+
+    // A date that passed before the food was frozen still counts, so moving never turns it off.
+    private var keepsPassedDate: Bool {
+        newState == .frozen ? item.expirationStatus(now: now) == .expired : item.datePassedBeforeFreezing()
     }
 
     var body: some View {
@@ -47,6 +63,21 @@ struct EditPackageView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    .onChange(of: newState) { _, newState in
+                        withAnimation {
+                            dateRule.update(crossesFreezer: newState != nil, keepsDate: keepsPassedDate,
+                                            hasDate: &hasUseByDate, date: &useByDate)
+                        }
+                    }
+                    if item.stateChange(movingTo: location) == .thawed && item.isInFreezerWithoutBeingFrozen {
+                        Toggle("This food was frozen", isOn: $wasFrozen)
+                    }
+                    if let newState {
+                        Text(StorageGuidance.moveNote(for: newState, from: item.foodState, to: location,
+                                                      hasDate: dateRule.isDateTurnedOff, datePassed: keepsPassedDate))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section {
@@ -111,7 +142,6 @@ struct EditPackageView: View {
             errorMessage = "Enter the price as a number."
             return
         }
-        item.move(to: location)
         item.price = NumberInput.decimal(priceText)
         // An unknown purchase date stays unknown until the user actually enters one.
         if hasPurchaseDate {
@@ -119,21 +149,9 @@ struct EditPackageView: View {
             item.purchaseDateKnown = true
         }
         item.notes = notes
-        // Only touch the date when it actually changed, so an unchanged date keeps its
-        // source (e.g. "suggested") and the original package date isn't overwritten.
-        let newDate = hasUseByDate ? useByDate : nil
-        if dateChanged(from: item.expirationDate, to: newDate) {
-            item.setUseByDate(newDate, isCorrection: true)
-        }
+        item.applyEdit(location: location, useByDate: hasUseByDate ? useByDate : nil,
+                       changesFoodState: newState != nil)
         dismiss()
-    }
-
-    private func dateChanged(from old: Date?, to new: Date?) -> Bool {
-        switch (old, new) {
-        case (nil, nil): false
-        case let (old?, new?): !Calendar.current.isDate(old, inSameDayAs: new)
-        default: true
-        }
     }
 }
 

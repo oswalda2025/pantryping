@@ -18,7 +18,7 @@ struct ScanBarcodeView: View {
     var onSaved: (GroceryItem) -> Void
 
     @Query private var products: [Product]
-    @AppStorage(FoodLookup.usdaKeyStorageKey) private var usdaKey = ""
+    @State private var usdaKey = USDAKeyStore.shared.read()
 
     @State private var typedCode = ""
     @State private var isLookingUp = false
@@ -97,8 +97,8 @@ struct ScanBarcodeView: View {
                 Text("Or Type It")
             } footer: {
                 Text(FoodLookup.personalKey(usdaKey) == nil
-                     ? "Looks it up in Open Food Facts. Only the barcode number is sent."
-                     : "Looks it up in USDA FoodData Central, then Open Food Facts. Only the barcode number is sent.")
+                     ? "Looks it up in Open Food Facts. Sends the barcode, not your name or food list."
+                     : "Looks it up in USDA FoodData Central, then Open Food Facts. Sends the barcode, not your name or food list; USDA also gets your key.")
             }
 
             if let message {

@@ -21,7 +21,7 @@ struct ContentView: View {
     // True when the saved database couldn't be opened this launch (see DatabaseLoader).
     @State private var isShowingDatabaseProblem = DatabaseLoader.failedStoreURL != nil
     @State private var isConfirmingFreshStart = false
-    @State private var freshStartMessage: String?
+    @State private var freshStartResult: (title: String, message: String)?
     // False until the welcome flow (name + who it's for) has been completed once.
     @AppStorage(ProfileKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
 
@@ -39,6 +39,80 @@ struct ContentView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            // The alert below is easy to dismiss and forget, so this stays while nothing is kept.
+            // It sits above the tabs rather than over them, where it would cover the toolbar.
+            if DatabaseLoader.failedStoreURL != nil {
+                Label("Temporary kitchen: changes won't be saved.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote.weight(.medium))
+                    .padding(8)
+                    .frame(maxWidth: .infinity)
+                    .background(.yellow.opacity(0.3))
+            }
+            tabs
+        }
+        .environment(\.now, now)
+        // A full-screen cover can't be swiped away, so onboarding is finished before use.
+        .fullScreenCover(isPresented: Binding(
+            get: { !hasCompletedOnboarding },
+            set: { _ in }
+        )) {
+            OnboardingView()
+        }
+        .alert("Saved Data Couldn't Be Opened", isPresented: $isShowingDatabaseProblem) {
+            Button("Keep My Data", role: .cancel) {}
+            Button("Start Fresh…", role: .destructive) { isConfirmingFreshStart = true }
+        } message: {
+            Text("Nothing has been deleted. Pantry Ping will try again next time it opens — an app update may fix this. Until then, changes you make won't be saved.")
+        }
+        .alert("Start Fresh?", isPresented: $isConfirmingFreshStart) {
+            Button("Cancel", role: .cancel) {}
+            Button("Start Fresh", role: .destructive) {
+                startFresh()
+            }
+        } message: {
+            Text("Your current saved data will be set aside in a backup file, not deleted.")
+        }
+        .alert(freshStartResult?.title ?? "", isPresented: Binding(
+            get: { freshStartResult != nil },
+            set: { if !$0 { freshStartResult = nil } }
+        )) {
+            Button("OK") {}
+        } message: {
+            Text(freshStartResult?.message ?? "")
+        }
+        // Refresh "now" whenever the app comes back to the foreground...
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                now = .now
+                ChangeSaver.shared.retryAfterReturning(modelContext)
+            } else {
+                // Saving as the app leaves the screen means nothing waits for the next
+                // automatic save if iOS closes it in the background.
+                ChangeSaver.shared.save(modelContext)
+            }
+        }
+        // Saves changes from every screen within about a second, and says so if that fails.
+        .task {
+            while !Task.isCancelled {
+                ChangeSaver.shared.saveAutomatically(modelContext)
+                ChangeSaver.shared.showAlertIfNeeded(for: modelContext)
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        // ...and at midnight or after a time-zone change while it stays open.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            now = .now
+        }
+        // `.task(id:)` runs this async work on appear and again whenever the id changes
+        // (groceries edited, reminders toggled, or a new day) — cancelling any older run.
+        .task(id: ReminderSchedule(items: reminderItems, enabled: remindersEnabled, now: now,
+                                   onboarded: hasCompletedOnboarding)) {
+            await updateReminders()
+        }
+    }
+
+    private var tabs: some View {
         // `Tab` is the iOS 18 way to declare tab bar items.
         TabView {
             Tab("Kitchen", systemImage: "refrigerator") {
@@ -61,67 +135,34 @@ struct ContentView: View {
                 HistoryView()
             }
         }
-        .environment(\.now, now)
-        // A full-screen cover can't be swiped away, so onboarding is finished before use.
-        .fullScreenCover(isPresented: Binding(
-            get: { !hasCompletedOnboarding },
-            set: { _ in }
-        )) {
-            OnboardingView()
+    }
+
+    private func startFresh() {
+        do {
+            let backup = try DatabaseLoader.moveAsideForFreshStart()
+            // The user chose to leave the old food behind, so its reminders go too.
+            Task { await ExpirationReminders.reschedule(for: [], enabled: false) }
+            freshStartResult = ("Reopen Pantry Ping", "Your old data was kept in a backup file (\(backup)). To start with an empty kitchen, swipe Pantry Ping away in the App Switcher, then open it again.")
+        } catch DatabaseLoader.FreshStartError.partlyMoved {
+            freshStartResult = ("Couldn't Start Fresh", "Only part of your saved data could be set aside. Nothing was deleted. Don't delete Pantry Ping: an app update may be able to recover it.")
+        } catch {
+            freshStartResult = ("Couldn't Start Fresh", "Your saved data couldn't be set aside, so nothing was changed. Free up some storage, swipe Pantry Ping away in the App Switcher, then open it and try again.")
         }
-        .alert("Saved Data Couldn't Be Opened", isPresented: $isShowingDatabaseProblem) {
-            Button("Keep My Data", role: .cancel) {}
-            Button("Start Fresh…", role: .destructive) { isConfirmingFreshStart = true }
-        } message: {
-            Text("Nothing has been deleted. Pantry Ping will try again next time it opens — an app update may fix this. Until then, changes you make won't be saved.")
-        }
-        .alert("Start Fresh?", isPresented: $isConfirmingFreshStart) {
-            Button("Cancel", role: .cancel) {}
-            Button("Start Fresh", role: .destructive) {
-                let backup = DatabaseLoader.moveAsideForFreshStart()
-                freshStartMessage = "Your old data was kept in a backup file (\(backup ?? "unavailable")). Close and reopen Pantry Ping to start with an empty kitchen."
-            }
-        } message: {
-            Text("Your current saved data will be set aside in a backup file, not deleted.")
-        }
-        .alert("Reopen Pantry Ping", isPresented: Binding(
-            get: { freshStartMessage != nil },
-            set: { if !$0 { freshStartMessage = nil } }
-        )) {
-            Button("OK") {}
-        } message: {
-            Text(freshStartMessage ?? "")
-        }
-        // Refresh "now" whenever the app comes back to the foreground...
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                now = .now
-            } else {
-                // SwiftData saves automatically, but saving as the app leaves the screen
-                // guarantees nothing is lost if iOS closes it in the background.
-                try? modelContext.save()
-            }
-        }
-        // ...and at midnight or after a time-zone change while it stays open.
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-            now = .now
-        }
-        // `.task(id:)` runs this async work on appear and again whenever the id changes
-        // (groceries edited, reminders toggled, or a new day) — cancelling any older run.
-        .task(id: ReminderSchedule(items: reminderItems, enabled: remindersEnabled, now: now,
-                                   onboarded: hasCompletedOnboarding)) {
-            await updateReminders()
-        }
+    }
+
+    // False when the saved database couldn't be opened, or opened but couldn't be read.
+    private var databaseIsReadable: Bool {
+        DatabaseLoader.failedStoreURL == nil && _datedGroceries.fetchError == nil && _datedMeals.fetchError == nil
     }
 
     private func updateReminders() async {
         // Ask for permission the first time there's actually something to remind about,
         // so the system prompt appears in context rather than at first launch.
         // Never while the welcome screens are showing.
-        if remindersEnabled && hasCompletedOnboarding && !reminderItems.isEmpty {
+        if databaseIsReadable && remindersEnabled && hasCompletedOnboarding && !reminderItems.isEmpty {
             _ = await ExpirationReminders.requestAuthorizationIfNeeded()
         }
-        await ExpirationReminders.reschedule(for: reminderItems, enabled: remindersEnabled)
+        await ExpirationReminders.refresh(for: reminderItems, enabled: remindersEnabled, databaseIsReadable: databaseIsReadable)
     }
 }
 

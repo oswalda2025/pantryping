@@ -39,7 +39,8 @@ nonisolated struct FoodLookupResult: Hashable {
 // Looks a barcode up online. Open Food Facts (worldwide, crowd-sourced, no key needed) is
 // always used. USDA FoodData Central (official US label data) is checked first only when
 // the user has added their own free USDA key — there's no shared key built into the app.
-// Only the barcode number is sent.
+// Only the barcode is sent, plus the user's own key when asking USDA. Like any internet
+// service, both also see the phone's IP address (see PrivacyPolicyView).
 // The parsing functions are pure, so they're tested against real saved responses.
 enum FoodLookup {
     enum Outcome: Equatable {
@@ -48,7 +49,11 @@ enum FoodLookup {
         case offline
     }
 
-    static let usdaKeyStorageKey = "usdaAPIKey"
+    // Limits on what a database may send. Anyone can edit Open Food Facts, so its answers
+    // are treated as untrusted.
+    nonisolated static let maximumNameLength = 120
+    nonisolated static let maximumNumber = 1_000_000.0
+    nonisolated static let maximumResponseBytes = 2_000_000
 
     // Which databases a lookup asks, in order. USDA only with the user's own key.
     nonisolated static func sources(usdaKey: String?) -> [NutritionDataSource] {
@@ -80,7 +85,7 @@ enum FoodLookup {
 
     static func lookup(_ barcode: String, usdaKey: String?) async -> Outcome {
         // UI tests use a fixed answer instead of the internet, so they're reliable.
-        if ProcessInfo.processInfo.arguments.contains("-stubFoodLookup") {
+        if TestArguments.all.contains("-stubFoodLookup") {
             return stubbedOutcome(barcode)
         }
         var reachedAnyone = false
@@ -100,15 +105,33 @@ enum FoodLookup {
         return reachedAnyone ? .notFound : .offline
     }
 
-    private static func fetchUSDA(_ barcode: String, key: String) async -> Result<FoodLookupResult?, Error> {
+    // Nothing about a lookup is written to the phone: no cache, no cookies.
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpShouldSetCookies = false
+        configuration.timeoutIntervalForRequest = 10
+        // The whole answer, so a server can't keep a lookup going by sending it slowly.
+        configuration.timeoutIntervalForResource = 20
+        return URLSession(configuration: configuration, delegate: SameSiteRedirects(), delegateQueue: nil)
+    }()
+
+    nonisolated static func usdaRequest(_ barcode: String, key: String) -> URLRequest {
         var components = URLComponents(string: "https://api.nal.usda.gov/fdc/v1/foods/search")!
         components.queryItems = [
             URLQueryItem(name: "query", value: gtin14(barcode)),
             URLQueryItem(name: "dataType", value: "Branded"),
             URLQueryItem(name: "pageSize", value: "5"),
-            URLQueryItem(name: "api_key", value: key),
         ]
-        return await fetch(URLRequest(url: components.url!)) { data in
+        var request = URLRequest(url: components.url!)
+        // In a header, not the address: addresses end up in logs and error messages.
+        request.setValue(key, forHTTPHeaderField: "X-Api-Key")
+        return request
+    }
+
+    private static func fetchUSDA(_ barcode: String, key: String) async -> Result<FoodLookupResult?, Error> {
+        await fetch(usdaRequest(barcode, key: key)) { data in
             try parseUSDA(data, barcode: barcode)
         }
     }
@@ -131,16 +154,17 @@ enum FoodLookup {
     // `await` pauses here until the server answers, without freezing the screen.
     private static func fetch(_ request: URLRequest,
                               parse: (Data) throws -> FoodLookupResult?) async -> Result<FoodLookupResult?, Error> {
-        var request = request
-        request.timeoutInterval = 10
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request)
             if let http = response as? HTTPURLResponse, http.statusCode == 404 {
                 return .success(nil)
             }
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 // e.g. 429 "too many requests" on the demo key — try the next database.
                 return .failure(URLError(.badServerResponse))
+            }
+            guard data.count <= maximumResponseBytes else {
+                return .failure(URLError(.dataLengthExceedsMaximum))
             }
             return .success(try parse(data))
         } catch {
@@ -204,7 +228,7 @@ enum FoodLookup {
         default: servingUnit = nil
         }
         let serving: (Double, MeasureUnit)
-        if let size = food.servingSize, size > 0, let servingUnit {
+        if let size = usable(food.servingSize), size > 0, let servingUnit {
             serving = (size, servingUnit)
         } else {
             serving = (100, .gram)
@@ -226,7 +250,7 @@ enum FoodLookup {
     // The first value for a nutrient, preferring the "per 100 unit" figure the label gave.
     nonisolated private static func usdaValue(_ food: USDASearch.Food, id: Int, unit: String) -> Double? {
         let matches = (food.foodNutrients ?? []).filter {
-            $0.nutrientId == id && $0.unitName?.uppercased() == unit && $0.value != nil
+            $0.nutrientId == id && $0.unitName?.uppercased() == unit && usable($0.value) != nil
         }
         let per100 = matches.first { $0.derivationDescription?.localizedCaseInsensitiveContains("per 100") == true }
         return (per100 ?? matches.first)?.value
@@ -252,7 +276,7 @@ enum FoodLookup {
     nonisolated static func parseOpenFoodFacts(_ data: Data, barcode: String) throws -> FoodLookupResult? {
         let response = try JSONDecoder().decode(OFFResponse.self, from: data)
         guard response.status == 1, let product = response.product,
-              let rawName = product.product_name, !rawName.trimmingCharacters(in: .whitespaces).isEmpty else {
+              let rawName = product.product_name, !cleaned(rawName).isEmpty else {
             return nil
         }
         let nutriments = product.nutriments ?? [:]
@@ -316,9 +340,9 @@ enum FoodLookup {
         init(from decoder: Decoder) throws {
             let container = try decoder.singleValueContainer()
             if let number = try? container.decode(Double.self) {
-                value = number
+                value = usable(number)
             } else if let text = try? container.decode(String.self) {
-                value = Double(text.replacingOccurrences(of: ",", with: "."))
+                value = usable(Double(text.replacingOccurrences(of: ",", with: ".")))
             } else {
                 value = nil
             }
@@ -327,16 +351,37 @@ enum FoodLookup {
 
     // MARK: - Shared helpers
 
+    // The number, or nil when no food could have it (infinite, negative, or absurdly large).
+    nonisolated private static func usable(_ value: Double?) -> Double? {
+        value.flatMap { (0..<maximumNumber).contains($0) ? $0 : nil }
+    }
+
+    // One short line of visible text. Control characters break rows, and direction overrides
+    // can make a name read as something else. The limit counts code points, because a single
+    // visible letter can carry thousands of accents.
+    nonisolated static func cleaned(_ text: String) -> String {
+        // The two joiners hold emoji and some scripts together, so they stay.
+        let joiners: Set<UInt32> = [0x200C, 0x200D]
+        var visible = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars.prefix(maximumNameLength * 4) {
+            let isHidden = CharacterSet.controlCharacters.contains(scalar) && !joiners.contains(scalar.value)
+            visible.append(isHidden ? " " : scalar)
+        }
+        // `split` also collapses the gaps left behind.
+        let line = String(visible).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return String(String.UnicodeScalarView(line.unicodeScalars.prefix(maximumNameLength)))
+    }
+
     // "CHEERIOS CEREAL" → "Cheerios Cereal", with the brand added when the name lacks it.
     nonisolated static func productName(description: String?, brand: String?) -> String {
         func tidy(_ text: String) -> String {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = cleaned(text)
             return trimmed == trimmed.uppercased() ? trimmed.capitalized : trimmed
         }
         let name = tidy(description ?? "")
         guard let brand = brand.map(tidy), !brand.isEmpty else { return name }
         if name.isEmpty { return brand }
-        return name.localizedCaseInsensitiveContains(brand) ? name : "\(brand) \(name)"
+        return name.localizedCaseInsensitiveContains(brand) ? name : cleaned("\(brand) \(name)")
     }
 
     // "18 ONZ", "510 g", "18 oz/510 g" → the first usable size, preferring grams or ml.
@@ -344,7 +389,7 @@ enum FoodLookup {
         let pattern = /([0-9]+(?:[.,][0-9]+)?)\s*(fl\.?\s*oz|onz|oz|lbs?|kg|grm|g|mlt|ml|l)\b/.ignoresCase()
         var found: [(Double, MeasureUnit)] = []
         for match in text.matches(of: pattern) {
-            guard let number = Double(match.1.replacingOccurrences(of: ",", with: ".")),
+            guard let number = usable(Double(match.1.replacingOccurrences(of: ",", with: "."))),
                   let unit = unit(from: String(match.2), allowed: nil) else { continue }
             found.append((number, unit))
         }
@@ -366,5 +411,19 @@ enum FoodLookup {
         guard let unit else { return nil }
         if let allowed, !allowed.contains(unit) { return nil }
         return unit
+    }
+}
+
+// Follows a redirect only within the same site over HTTPS, so a lookup (and the user's USDA
+// key) can't be passed on to anyone else.
+nonisolated final class SameSiteRedirects: NSObject, URLSessionTaskDelegate {
+    static func allows(from old: URL?, to new: URL?) -> Bool {
+        new?.scheme == "https" && new?.host() != nil && new?.host() == old?.host()
+    }
+
+    // The completion-handler form: Swift 6.3's compiler crashes on the `async` one.
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(Self.allows(from: response.url, to: request.url) ? request : nil)
     }
 }

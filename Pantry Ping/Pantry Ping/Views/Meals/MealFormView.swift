@@ -114,6 +114,7 @@ struct MealFormView: View {
 
                 MealStorageFields(storage: $storage, preparedDate: preparedDate,
                                   hasUseByDate: $hasUseByDate, useByDate: $useByDate, source: $source,
+                                  savedMeal: meal,
                                   hasPastDateIngredients: ingredients.contains {
                                       $0.package?.expirationStatus(now: preparedDate) == .expired
                                   })

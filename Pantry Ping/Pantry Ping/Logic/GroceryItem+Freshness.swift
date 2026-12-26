@@ -21,7 +21,7 @@ extension GroceryItem {
     func freshnessText(now: Date, calendar: Calendar = .current) -> String {
         if let days = daysRemaining(now: now, calendar: calendar) {
             return ExpirationStatus.label(daysRemaining: days, isSuggested: expirationSource == .suggested,
-                                          isFrozen: storageLocation == .freezer)
+                                          isFrozen: storageLocation == .freezer && !datePassedBeforeFreezing(calendar: calendar))
         }
         if let stateDate = dateOfCurrentState {
             let text = "\(foodState.displayName) \(GroceryItem.relativeDayText(from: stateDate, now: now, calendar: calendar))"
@@ -39,10 +39,17 @@ extension GroceryItem {
     // smell once past, so they get stricter wording than an ordinary package date.
     var isPastDateRisky: Bool {
         foodState == .cooked || foodState == .thawed || expirationSource == .suggested
+            // Freezing cooked or thawed food that was already past its date doesn't fix it.
+            || (datePassedBeforeFreezing() && (dateCooked != nil || dateThawed != nil))
     }
 
     var pastDateGuidance: String {
-        isPastDateRisky ? FoodState.expiredLeftoverGuidance : FoodState.expiredGuidance
+        if isPastDateRisky { return FoodState.expiredLeftoverGuidance }
+        // Frozen food's date is about quality, unless it had already passed before freezing.
+        if storageLocation == .freezer && foodState != .opened && !datePassedBeforeFreezing() {
+            return FoodState.expiredFrozenGuidance
+        }
+        return FoodState.expiredGuidance
     }
 
     // Opened, cooked, or thawed food with no use-by date deserves a gentle nudge:
@@ -102,7 +109,9 @@ extension GroceryItem {
     // Moves the food to a new state (e.g. Freeze), records when it happened in the history,
     // and sets the use-by date the user chose on the state-change sheet (possibly nil).
     // The original package date is never touched.
-    func changeFoodState(to newState: FoodState, newExpirationDate: Date?, source: ExpirationSource = .entered, on date: Date = .now) {
+    // `location` overrides where the food ends up, e.g. when the user picked it on the edit form.
+    func changeFoodState(to newState: FoodState, newExpirationDate: Date?, source: ExpirationSource = .entered,
+                         location chosenLocation: StorageLocation? = nil, on date: Date = .now) {
         foodState = newState
         switch newState {
         case .fresh: break
@@ -112,7 +121,7 @@ extension GroceryItem {
         case .thawed: dateThawed = date
         }
         var detail: [String] = []
-        if let location = newState.impliedLocation, location != storageLocation {
+        if let location = chosenLocation ?? newState.impliedLocation, location != storageLocation {
             detail.append("Moved to \(location.displayName)")
             storageLocation = location
         }
@@ -145,5 +154,15 @@ extension GroceryItem {
             let text = day.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "No date"
             addEvent(.dateChanged, detail: source == .suggested ? "\(text) (suggested)" : text)
         }
+    }
+}
+
+extension GroceryItem {
+    // The suggested date when this item moves into `newState`, if there's a general rule for it.
+    // Cooking doesn't make spoiled food safe, so risky food past its date gets none.
+    func suggestion(for newState: FoodState, now: Date) -> StorageSuggestion? {
+        if newState == .cooked, expirationStatus(now: now) == .expired,
+           isPastDateRisky || category == .meatSeafood { return nil }
+        return StorageGuidance.suggestion(for: newState, category: category)
     }
 }

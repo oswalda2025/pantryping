@@ -81,4 +81,13 @@ enum CalendarDay {
     static func noon(_ date: Date, calendar: Calendar = .current) -> Date {
         calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date
     }
+
+    // True when both are the same calendar day, or both are missing.
+    static func isSame(_ first: Date?, _ second: Date?, calendar: Calendar = .current) -> Bool {
+        switch (first, second) {
+        case (nil, nil): true
+        case let (first?, second?): calendar.isDate(first, inSameDayAs: second)
+        default: false
+        }
+    }
 }

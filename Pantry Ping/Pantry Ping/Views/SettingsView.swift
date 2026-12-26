@@ -11,7 +11,8 @@ struct SettingsView: View {
     @AppStorage("remindersEnabled") private var remindersEnabled = true
     @AppStorage(ProfileKeys.name) private var name = ""
     @AppStorage(ProfileKeys.householdType) private var householdRaw = HouseholdType.solo.rawValue
-    @AppStorage(FoodLookup.usdaKeyStorageKey) private var usdaKey = ""
+    @State private var usdaKey = USDAKeyStore.shared.read()
+    @State private var usdaKeyFailed = false
     @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     @Environment(\.modelContext) private var modelContext
@@ -35,7 +36,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Profile")
                 } footer: {
-                    Text("Your profile and food are stored only on this iPhone. Signing in with Apple and iCloud backup are planned for a later version.")
+                    Text("Your profile and food are saved on this iPhone. Your iPhone backups may include them.")
                 }
 
                 Section {
@@ -72,6 +73,14 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.callout.monospaced())
+                        .onChange(of: usdaKey) { _, newKey in
+                            usdaKeyFailed = !USDAKeyStore.shared.save(newKey)
+                        }
+                    if usdaKeyFailed {
+                        Text("Your key couldn't be saved. Try entering it again.")
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                    }
                     if let signUp = URL(string: "https://fdc.nal.usda.gov/api-key-signup") {
                         Link("Get a Free USDA Key", destination: signUp)
                     }
@@ -79,8 +88,8 @@ struct SettingsView: View {
                     Text("Barcode Lookup")
                 } footer: {
                     Text(FoodLookup.personalKey(usdaKey) == nil
-                         ? "Scanning uses Open Food Facts, a free worldwide database. Optionally, add your own free USDA key to check official US label data first. Only the barcode number is sent."
-                         : "Scanning checks USDA FoodData Central with your key, then Open Food Facts. Only the barcode number is sent.")
+                         ? "Scanning uses Open Food Facts, a free worldwide database. Optionally, add your own free USDA key to check official US label data first. Lookups send the barcode, not your name or food list."
+                         : "Scanning checks USDA FoodData Central first, then Open Food Facts. Lookups send the barcode, not your name or food list; USDA also gets your key.")
                 }
 
                 // Developer-only: in the real app this would mix fake groceries (and Food Log
@@ -100,7 +109,8 @@ struct SettingsView: View {
                     Text(FoodState.disclaimer)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    LabeledContent("Data", value: "Stored only on this device")
+                    LabeledContent("Data", value: "Saved on this iPhone")
+                    NavigationLink("Privacy Policy") { PrivacyPolicyView() }
                     LabeledContent("Version", value: appVersion)
                 }
             }

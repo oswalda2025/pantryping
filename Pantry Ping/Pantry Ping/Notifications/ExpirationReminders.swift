@@ -63,6 +63,14 @@ nonisolated struct ReminderCleanup: Equatable, Sendable {
     var replace: [PlannedReminder] = []
 }
 
+/// The part of the notification center that recovery touches, so a test can stand in for it.
+protocol PendingReminders {
+    func pendingNotificationRequests() async -> [UNNotificationRequest]
+    func removePendingNotificationRequests(withIdentifiers identifiers: [String])
+}
+
+extension UNUserNotificationCenter: PendingReminders {}
+
 /// A caseless enum used as a namespace: it can't be instantiated, and its
 /// static functions hold no state, so there is no "manager" object to keep alive.
 enum ExpirationReminders {
@@ -168,6 +176,18 @@ enum ExpirationReminders {
         return result
     }
 
+    // MARK: - What to do now (pure)
+
+    nonisolated enum Update: Equatable, Sendable { case reschedule, leaveAlone, clearPending }
+
+    /// When the saved database can't be read, the kitchen looks empty but isn't: rescheduling
+    /// would silently delete every real reminder, and nothing could rebuild them. Turning
+    /// reminders off still works.
+    nonisolated static func update(databaseIsReadable: Bool, enabled: Bool) -> Update {
+        if databaseIsReadable { return .reschedule }
+        return enabled ? .leaveAlone : .clearPending
+    }
+
     // MARK: - Scheduling (system)
 
     /// Asks for permission only if the user hasn't decided yet; returns whether alerts are allowed.
@@ -204,14 +224,29 @@ enum ExpirationReminders {
         await current.value
     }
 
-    private static func performReschedule(for items: [ReminderItem], enabled: Bool) async {
-        let center = UNUserNotificationCenter.current()
+    /// Brings reminders in line with the kitchen, or leaves them alone if it can't be read.
+    static func refresh(for items: [ReminderItem], enabled: Bool, databaseIsReadable: Bool,
+                        center: any PendingReminders = UNUserNotificationCenter.current()) async {
+        switch update(databaseIsReadable: databaseIsReadable, enabled: enabled) {
+        case .reschedule: await reschedule(for: items, enabled: enabled)
+        case .clearPending:
+            await latestReschedule?.value
+            await removePending(from: center)
+        case .leaveAlone: break
+        }
+    }
 
+    /// Removes our pending reminders and nothing else.
+    private static func removePending(from center: any PendingReminders) async {
         let ours = await center.pendingNotificationRequests()
             .map(\.identifier)
             .filter { $0.hasPrefix(identifierPrefix) }
         center.removePendingNotificationRequests(withIdentifiers: ours)
+    }
 
+    private static func performReschedule(for items: [ReminderItem], enabled: Bool) async {
+        let center = UNUserNotificationCenter.current()
+        await removePending(from: center)
         await cleanUpDelivered(for: items, enabled: enabled, center: center)
 
         guard enabled else { return }

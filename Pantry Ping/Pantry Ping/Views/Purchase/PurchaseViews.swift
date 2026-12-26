@@ -25,6 +25,8 @@ struct NewGroceryView: View {
     var lookup: FoodLookupResult?
     // A scanned barcode, saved with the product so it's recognized next time.
     var barcode: String?
+    // The shopping-list line this purchase came from; it's removed in the same save.
+    var shoppingEntry: ShoppingItem?
     // Called with the new package after saving, so the presenter can close or react.
     var onSaved: (GroceryItem) -> Void
 
@@ -41,8 +43,9 @@ struct NewGroceryView: View {
 
     @MainActor
     init(prefillName: String = "", showsCancel: Bool = false, lookup: FoodLookupResult? = nil,
-         barcode: String? = nil, onSaved: @escaping (GroceryItem) -> Void) {
+         barcode: String? = nil, shoppingEntry: ShoppingItem? = nil, onSaved: @escaping (GroceryItem) -> Void) {
         self.showsCancel = showsCancel
+        self.shoppingEntry = shoppingEntry
         self.lookup = lookup
         self.barcode = barcode
         self.onSaved = onSaved
@@ -100,7 +103,8 @@ struct NewGroceryView: View {
             if let match = existingMatch {
                 Section {
                     NavigationLink {
-                        BuyAgainView(product: match, barcode: barcode, afterScan: isScanned, onSaved: onSaved)
+                        BuyAgainView(product: match, barcode: barcode, afterScan: isScanned,
+                                     shoppingEntry: shoppingEntry, onSaved: onSaved)
                     } label: {
                         Label("“\(match.name)” is already saved — buy it again instead", systemImage: "arrow.clockwise")
                     }
@@ -184,8 +188,7 @@ struct NewGroceryView: View {
                 notes: package.notes
             )
             isSaving = true
-            modelContext.insert(newProduct)
-            newPackages.forEach(modelContext.insert)
+            Purchase.record(newPackages, newProduct: newProduct, fulfilling: shoppingEntry, in: modelContext)
             PackageDraft.rememberLocation(package.storageLocation)
             if let first = newPackages.first { onSaved(first) }
         } catch {
@@ -202,6 +205,8 @@ struct BuyAgainView: View {
     // A barcode just scanned; saved onto the product if it doesn't have one yet,
     // so the next scan recognizes it.
     var barcode: String?
+    // The shopping-list line this purchase came from; it's removed in the same save.
+    var shoppingEntry: ShoppingItem?
     var onSaved: (GroceryItem) -> Void
 
     @Environment(\.modelContext) private var modelContext
@@ -214,8 +219,9 @@ struct BuyAgainView: View {
 
     // `afterScan`: reached by scanning, so no date is assumed (one must be entered).
     init(product: Product, showsCancel: Bool = false, barcode: String? = nil, afterScan: Bool = false,
-         onSaved: @escaping (GroceryItem) -> Void) {
+         shoppingEntry: ShoppingItem? = nil, onSaved: @escaping (GroceryItem) -> Void) {
         self.product = product
+        self.shoppingEntry = shoppingEntry
         self.showsCancel = showsCancel
         self.barcode = barcode
         self.onSaved = onSaved
@@ -282,7 +288,7 @@ struct BuyAgainView: View {
             if product.barcode == nil, let barcode, !barcode.isEmpty {
                 product.barcode = barcode
             }
-            newPackages.forEach(modelContext.insert)
+            Purchase.record(newPackages, fulfilling: shoppingEntry, in: modelContext)
             PackageDraft.rememberLocation(package.storageLocation)
             if let first = newPackages.first { onSaved(first) }
         } catch {
