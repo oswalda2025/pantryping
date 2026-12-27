@@ -223,8 +223,8 @@ struct ProductDetailView: View {
     }
 }
 
-// Adding to the shopping list from several screens goes through one place,
-// so duplicates are handled the same way everywhere.
+// Adding a saved product to the shopping list from several screens goes through one place, so it's
+// never listed twice. (Names typed on the Shopping tab are added as they are.)
 enum ShoppingList {
     @discardableResult
     static func add(_ product: Product, in context: ModelContext) -> String {

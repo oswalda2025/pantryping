@@ -66,15 +66,15 @@ extension PreparedMeal {
         if quantityUnit == .gram {
             return QuantityConverter(baseUnit: .gram, servingSize: gramsPerPortion, servingUnit: .gram)
         }
-        return QuantityConverter(baseUnit: .portion, servingSize: nil, servingUnit: nil)
+        // Still counted in portions when the weight was added after some was eaten: that was recorded
+        // in portions. Correcting the weight then changes the grams shown, never the portions.
+        return QuantityConverter(baseUnit: .serving, servingSize: gramsPerPortion, servingUnit: .gram)
     }
 
     // Units that can be logged: portions and/or grams, depending on what's known.
     var enterableUnits: [MeasureUnit] {
-        switch quantityUnit {
-        case .gram: gramsPerPortion != nil ? [.portion, .gram, .ounce] : [.gram, .ounce]
-        default: [.portion]
-        }
+        if gramsPerPortion != nil { return [.portion, .gram, .ounce] }
+        return quantityUnit == .gram ? [.gram, .ounce] : [.portion]
     }
 
     // Base-unit value for a typed amount, treating "portion" as a serving of the batch.
@@ -105,7 +105,13 @@ extension PreparedMeal {
             guard let perPortion = gramsPerPortion else { return grams }
             return "\(Quantity.text(value / perPortion, unit: .portion)) · \(grams)"
         }
-        return Quantity.text(value, unit: .portion)
+        let portions = Quantity.text(value, unit: .portion)
+        guard let perPortion = gramsPerPortion else { return portions }
+        // Stored to a thousandth of a portion, so 100 g can come back as 100.05 g. A whole gram
+        // that close (0.005 portions, as in `Quantity.snapped`) is what was meant.
+        let grams = value * perPortion
+        let whole = grams.rounded()
+        return "\(portions) · \(Quantity.text(abs(grams - whole) <= 0.005 * perPortion ? whole : grams, unit: .gram))"
     }
 
     var remainingText: String { amountText(milli: remainingAmountMilli) }
@@ -342,18 +348,20 @@ extension MealPrep {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { throw InventoryError.missingName }
 
-        // 1. Yield. The unit the meal is tracked in (portions or grams) stays the same,
-        //    because what's been eaten was recorded in it.
+        // 1. Yield. Once something has been eaten, the unit the meal is tracked in (portions or
+        //    grams) stays the same, because that was recorded in it. Before, it's chosen like a new meal's.
         try yield.check()
         let portions = yield.portions
         let weight = yield.cookedWeightGrams
-        guard let trackedAmount = meal.quantityUnit == .gram ? weight : portions else {
-            throw InventoryError.cantCorrect(meal.quantityUnit == .gram
+        let alreadyGone = meal.startingAmountMilli - meal.remainingAmountMilli
+        let isUntouched = alreadyGone == 0 && (meal.usageEntries ?? []).isEmpty
+        let trackedUnit = isUntouched ? (weight != nil ? .gram : .portion) : meal.quantityUnit
+        guard let trackedAmount = trackedUnit == .gram ? weight : portions else {
+            throw InventoryError.cantCorrect(trackedUnit == .gram
                 ? "This meal is tracked by its cooked weight, so the weight can't be left blank."
                 : "This meal is tracked by portions, so the number of portions can't be left blank.")
         }
         let newStarting = try Quantity.recordable(trackedAmount)
-        let alreadyGone = meal.startingAmountMilli - meal.remainingAmountMilli
         guard newStarting >= alreadyGone else {
             throw InventoryError.cantCorrect(
                 "\(meal.amountText(milli: alreadyGone)) of this meal is already logged, so the yield can't be less than that.")
@@ -503,6 +511,7 @@ extension MealPrep {
         let mealWasEmpty = meal.remainingAmountMilli == 0
         meal.totalPortions = portions
         meal.totalWeightGrams = weight
+        meal.quantityUnitRaw = trackedUnit.rawValue
         meal.startingAmountMilli = newStarting
         meal.remainingAmountMilli = newStarting - alreadyGone
         if meal.remainingAmountMilli == 0 && meal.status == .active {

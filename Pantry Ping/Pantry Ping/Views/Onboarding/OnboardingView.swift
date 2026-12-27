@@ -80,21 +80,25 @@ struct OnboardingView: View {
 
     private var nameStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            backButton { step = .welcome }
-            Text("What should we call you?")
-                .font(.largeTitle.bold())
-            TextField("Your name", text: $name)
-                .textContentType(.givenName)
-                .textInputAutocapitalization(.words)
-                .submitLabel(.next)
-                .onSubmit { step = .household }
-                .focused($isNameFocused)
-                .padding()
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-            Text("Used to greet you. You can change it later in Settings.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Spacer()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    backButton { step = .welcome }
+                    Text("What should we call you?")
+                        .font(.largeTitle.bold())
+                    TextField("Your name", text: $name)
+                        .textContentType(.givenName)
+                        .textInputAutocapitalization(.words)
+                        .submitLabel(.next)
+                        .onSubmit { step = .household }
+                        .focused($isNameFocused)
+                        .padding()
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                    Text("Used to greet you. You can change it later in Settings.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
             primaryButton(trimmedName.isEmpty ? "Skip" : "Continue") { step = .household }
         }
         .onAppear { isNameFocused = true }

@@ -17,8 +17,8 @@ struct HistoryView: View {
     }
 
     @Query(sort: \GroceryItem.purchaseDate, order: .reverse) private var allPackages: [GroceryItem]
-    @Query(filter: #Predicate<GroceryItem> { $0.statusRaw != "active" })
-    private var resolvedItems: [GroceryItem]
+    // Taken from the list above: a second query would read most of the same items again.
+    private var resolvedItems: [GroceryItem] { allPackages.filter { $0.status != .active } }
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.now) private var now
@@ -140,7 +140,7 @@ struct HistoryView: View {
         if !resolvedItems.isEmpty {
             Section {
                 let finishedCount = resolvedItems.filter { $0.status == .used }.count
-                HStack {
+                AdaptiveStack {
                     countTile(finishedCount, label: "Used Up", systemImage: "checkmark.circle.fill", tint: .green)
                     countTile(resolvedItems.count - finishedCount, label: "Thrown Away", systemImage: "trash.fill", tint: .red)
                 }
@@ -205,16 +205,18 @@ private struct PurchaseRow: View {
     var body: some View {
         HStack(spacing: 12) {
             ProductThumbnail(data: package.product?.photoData, size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(package.displayName)
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let price = package.price {
-                Text(Money.text(price))
-                    .font(.subheadline.monospacedDigit())
+            FormRowLayout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(package.displayName)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } value: {
+                if let price = package.price {
+                    Text(Money.text(price))
+                        .font(.subheadline.monospacedDigit())
+                }
             }
         }
         .accessibilityElement(children: .combine)

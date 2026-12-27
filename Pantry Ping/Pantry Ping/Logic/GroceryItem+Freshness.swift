@@ -85,23 +85,25 @@ extension GroceryItem {
     // Most urgent first: soonest date first, then items with no date,
     // and ties broken by whichever was added earliest (older food rises to the top).
     static func sortedByUrgency(_ items: [GroceryItem], now: Date, calendar: Calendar = .current) -> [GroceryItem] {
-        items.sorted { first, second in
-            let firstDays = first.daysRemaining(now: now, calendar: calendar)
-            let secondDays = second.daysRemaining(now: now, calendar: calendar)
-            switch (firstDays, secondDays) {
+        // Each item's days are worked out once, not at every comparison: the calendar maths is slow,
+        // and the Kitchen sorts again at every letter typed in its search field.
+        let dated = items.map { (item: $0, days: $0.daysRemaining(now: now, calendar: calendar)) }
+        return dated.sorted { first, second in
+            switch (first.days, second.days) {
             case let (a?, b?) where a != b:
                 return a < b
             case (.some, .none):
                 return true
             case (.none, .some):
                 return false
-            case (.none, .none) where first.shouldSuggestUseByDate != second.shouldSuggestUseByDate:
+            case (.none, .none) where first.item.shouldSuggestUseByDate != second.item.shouldSuggestUseByDate:
                 // Undated items that need a date float above ordinary undated items.
-                return first.shouldSuggestUseByDate
+                return first.item.shouldSuggestUseByDate
             default:
-                return first.dateAdded < second.dateAdded
+                return first.item.dateAdded < second.item.dateAdded
             }
         }
+        .map(\.item)
     }
 
     // MARK: - Actions

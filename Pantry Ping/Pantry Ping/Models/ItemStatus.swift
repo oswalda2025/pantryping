@@ -6,7 +6,7 @@
 import Foundation
 
 // Where an item is in its lifecycle. This is NOT freshness: "expired" is calculated from
-// the expiration date, and food state (opened, frozen, ...) will be a separate field later.
+// the expiration date, and food state (opened, frozen, ...) is a separate field (`FoodState`).
 // Used and discarded items are kept rather than deleted so food-waste stats are possible.
 enum ItemStatus: String, CaseIterable, Identifiable {
     case active

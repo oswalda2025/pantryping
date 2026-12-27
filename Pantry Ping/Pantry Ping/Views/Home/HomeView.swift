@@ -34,8 +34,13 @@ struct HomeView: View {
     @State private var undoNotice: ResolvedNotice?
 
     var body: some View {
+        // How many packages of each product are in the kitchen. Asking each product instead would
+        // read every package of it ever bought from the database, one at a time.
+        // Not keyed by the database ID, which changes the first time a product is saved.
+        let packageCounts = Dictionary(groceries.compactMap(\.product).map { (ObjectIdentifier($0), 1) },
+                                       uniquingKeysWith: +)
         // NavigationStack enables pushing to a detail screen and shows the title bar.
-        NavigationStack {
+        return NavigationStack {
             List {
                 if !groceries.isEmpty {
                     PantrySummary(groceries: groceries, now: now)
@@ -53,7 +58,9 @@ struct HomeView: View {
                     Section(section.title) {
                         ForEach(section.items) { item in
                             NavigationLink(value: item) {
-                                GroceryRow(item: item)
+                                GroceryRow(item: item, hasOtherPackages: item.product.map {
+                                    packageCounts[ObjectIdentifier($0), default: 0] > 1
+                                } ?? false)
                             }
                             .swipeActions(edge: .leading) {
                                 Button("Use Some", systemImage: "minus.circle") {
@@ -186,7 +193,7 @@ struct HomeView: View {
                     sampleKitchen?.enter(now: now)
                 }
             }
-        } else if sections.isEmpty {
+        } else if !groceries.contains(where: matchesFilters) {
             if searchText.isEmpty {
                 ContentUnavailableView(
                     "Nothing in the \(locationFilter?.displayName ?? "kitchen")",

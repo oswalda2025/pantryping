@@ -59,12 +59,14 @@ struct GroceryDetailView: View {
 
     // Every sheet this screen can show. One enum means two sheets can't collide.
     private enum DetailSheet: Identifiable {
-        case editPackage, editProduct, useSome, correctAmount, buyAgain, updateDate
+        case editPackage, editProduct, useSome, correctAmount, updateDate
+        case buyAgain(Product)
         case stateChange(FoodState)
 
         var id: String {
             switch self {
             case .stateChange(let state): "state-\(state.rawValue)"
+            case .buyAgain: "buyAgain"
             default: "\(self)"
             }
         }
@@ -148,11 +150,9 @@ struct GroceryDetailView: View {
             UseSomeSheet(package: item)
         case .correctAmount:
             CorrectAmountSheet(item: item)
-        case .buyAgain:
+        case .buyAgain(let product):
             NavigationStack {
-                if let product = item.product {
-                    BuyAgainView(product: product, showsCancel: true) { _ in self.sheet = nil }
-                }
+                BuyAgainView(product: product, showsCancel: true) { _ in self.sheet = nil }
             }
         case .updateDate:
             UseByDateSheet(item: item, newState: nil)
@@ -294,9 +294,7 @@ struct GroceryDetailView: View {
                 Button("Edit Saved Product", systemImage: "pencil") { sheet = .editProduct }
             }
             Button("Buy Again", systemImage: "arrow.clockwise") {
-                // Make sure a product exists before the sheet appears (older items may lack one).
-                _ = ensureProduct()
-                sheet = .buyAgain
+                sheet = .buyAgain(Product.saved(for: item, in: modelContext))
             }
             Button("Add to Shopping List", systemImage: "cart.badge.plus", action: addToShoppingList)
             if let shoppingListMessage {
@@ -452,17 +450,8 @@ struct GroceryDetailView: View {
 
     // MARK: - Actions
 
-    // Older items may not have a saved product yet; create one so Buy Again works.
-    private func ensureProduct() -> Product {
-        if let product = item.product { return product }
-        let product = Product(name: item.name, category: item.category)
-        modelContext.insert(product)
-        item.product = product
-        return product
-    }
-
     private func addToShoppingList() {
-        shoppingListMessage = ShoppingList.add(ensureProduct(), in: modelContext)
+        shoppingListMessage = ShoppingList.add(Product.saved(for: item, in: modelContext), in: modelContext)
     }
 }
 

@@ -155,8 +155,7 @@ final class P1WorkflowFlowTests: PantryPingUITestCase {
         openMeal("Chicken Rice Bowls")
         let no = app.buttons["No, Just Mark Used Up"]
         tap(app.buttons["Used Up"], until: no)
-        no.tap()
-        XCTAssertTrue(row("Chicken Rice Bowls").waitForExistence(timeout: 10))
+        tap(no, until: row("Chicken Rice Bowls"))
         XCTAssertTrue(row("Chicken Rice Bowls").label.contains("Used Up"))
         tap(app.tabBars.buttons["Log"], until: element(containing: "Quaker Protein Granola"))
         XCTAssertFalse(element(containing: "Chicken Rice Bowls").exists)
@@ -435,7 +434,9 @@ final class P1WorkflowFlowTests: PantryPingUITestCase {
         XCTAssertTrue(element(containing: "wasn't found").waitForExistence(timeout: 10))
         type("Oat Milk", into: app.textFields["Item name, e.g. Protein Granola"])
         let offer = element(containing: "already saved")
-        for _ in 0..<3 where !offer.exists { app.swipeDown() }
+        // It can also exist while hidden behind the title bar, where a tap doesn't reach it.
+        let titleBar = app.navigationBars["New Item"]
+        for _ in 0..<3 where !offer.exists || offer.frame.minY < titleBar.frame.maxY { app.swipeDown() }
         tap(offer, until: app.navigationBars["Buy Again"])
         let save = app.navigationBars["Buy Again"].buttons["Save"]
         XCTAssertFalse(save.isEnabled)

@@ -61,10 +61,6 @@ extension GroceryItem {
 
     var remainingAmount: Double { Quantity.value(remainingAmountMilli) }
 
-    var remainingServings: Double? {
-        converter.servings(fromBase: remainingAmount)
-    }
-
     // "279 g · 4.5 servings"
     func amountText(milli: Int) -> String {
         converter.text(forBase: Quantity.value(milli))

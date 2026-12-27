@@ -6,7 +6,7 @@ Read this first when resuming. It records where development stands, what was dec
 
 | | |
 | --- | --- |
-| **Branch** | `fix/p1-high-priority` (pushed), on top of `fix/p0-launch-blockers` (pushed) and `dev/v4-modes-meals`. `main` is still `ee3affb`. |
+| **Branch** | `chore/p2-quality`, on top of `fix/p1-high-priority` (pushed), `fix/p0-launch-blockers` (pushed) and `dev/v4-modes-meals`. `main` is still `ee3affb`. |
 | **Database** | SchemaV4 (lightweight from V3). On-disk upgrade tests cover V1, V2 and V3 → V4. |
 | **Milestones 0–7** | Done (see the table below). |
 | **Milestone 8** | Done on the simulator: full suite green in one clean run, 0 warnings, 0 analyzer issues, dark mode and largest text checked (before the P0 and P1 fixes). Waiting on the owner's iPhone checks before merging. |
@@ -101,8 +101,25 @@ Test totals: **unit 278/278** (default region and German) · **UI 55/55 in one r
 
 Test totals: **unit 333/333** (default region and German) · **UI 55/55 in one run** · Release build succeeds, 0 compiler warnings. Not checked: iOS's own pending list after a real app kill (the tests use a stand-in).
 
+## Quality and speed (2026-12-26, branch `chore/p2-quality`)
+
+| Topic | What changed |
+| --- | --- |
+| Speed | Measured with 1,000 items on one simulator. Sorting the Kitchen: 279 → 11 ms. Reading a day of the Food Log with 3,000 entries: 52 → under 1 ms (it now reads one day, not the whole log). Kitchen rows no longer look up every package ever bought of a product, and History reads its items once instead of twice. |
+| Meals weighed later | A meal saved with portions only can be eaten by the gram once it gets a cooked weight in Edit. If nothing has been eaten yet it's tracked by weight from then on, like a meal weighed from the start. |
+| Undo for meals | Used Up and Thrown Away on a meal show the same Undo banner as items do. |
+| Save problems | The item, product and meal forms say why they can't save in an alert, not in a row that may be off screen. |
+| Saved products | Buy Again and Add to Shopping List reuse a saved product with the same name instead of making a second one. Changing a serving size warns when items already bought would lose their servings. |
+| Large text, VoiceOver | Item and meal names, dates, prices and the barcode field wrap or stack. Undo and the Food Log's day buttons are at least 44 points. VoiceOver announces the Undo banner and says which ingredient is selected. |
+| Code | `MealsView` and `MealFormView` were split into one file per screen or sheet. |
+
+Test totals: **unit 351/351** (default region and German) · **UI 58/58 in one run** · Release build succeeds, 0 compiler warnings. That was the second full run. In the first, two UI tests and one reminder test (German run, attempt 3 of `aRetryThatWorksWhileLeavingTheApp`) failed. One UI test tapped a row hidden behind the title bar. The other lost a tap. The reminder failure never came back in 35 timed repeats and its cause isn't known, so watch for it. Its test now allows 5 seconds instead of 250 ms.
+
+**The sample kitchen's memory.** Each visit keeps its database and screens, about 2–3 MB, until the app closes. That's on purpose: letting a database go while iOS is still finishing with its screens crashes the app (tried again, same crash). Don't "fix" it without a safe signal that the screens are gone.
+
 ## Known issues / not done
 
+- A meal that was partly eaten by the portion *before* it was weighed stays counted in portions. Correcting its weight later changes the grams shown for it, never the portions or calories, and with very heavy portions its grams are rounded.
 - Amounts in a unit that rounds can still absorb a tiny leftover after many uses: up to 0.02 of a piece after 40 uses with a 2.5-piece serving. Refusing the last real serving would be worse.
 - After 47 one-ounce uses of a 3 lb bag, typing "28.35 g" is refused because 28.327 g is left. "1 oz", "1 serving" and Use All finish the bag.
 - If the app is force-closed within about a second of a retried save working, its reminders are corrected at the next launch.
@@ -129,7 +146,7 @@ Test totals: **unit 333/333** (default region and German) · **UI 55/55 in one r
 
 ## Next action
 
-The owner does the iPhone checks on the `fix/p1-high-priority` build: reminders, then either upgrading existing data or clearing it, then Casual Mode. Then merge into `main` using the plan below, which was written for `dev/v4-modes-meals`; the P0 and P1 branches sit on top of it. Overnight report: `../Pantry-Ping-Overnight-Report.pdf`.
+The owner does the iPhone checks on the `chore/p2-quality` build: reminders, then either upgrading existing data or clearing it, then Casual Mode. Then merge into `main` using the plan below, which was written for `dev/v4-modes-meals`; the P0, P1 and P2 branches sit on top of it. Overnight report: `../Pantry-Ping-Overnight-Report.pdf`.
 
 ## Merge plan (recommended)
 

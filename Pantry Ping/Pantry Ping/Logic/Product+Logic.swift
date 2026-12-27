@@ -4,8 +4,22 @@
 //
 
 import Foundation
+import SwiftData
 
 extension Product {
+    // The saved product to buy `item` again from. Its own may have been deleted: then one saved
+    // under the same name is reused, and only if there's none is a new one made.
+    static func saved(for item: GroceryItem, in context: ModelContext) -> Product {
+        if let product = item.product { return product }
+        let products = (try? context.fetch(FetchDescriptor<Product>())) ?? []
+        // Not linked to the item: its serving size may not be the one this package had.
+        if let match = products.first(where: { $0.name.caseInsensitiveCompare(item.name) == .orderedSame }) { return match }
+        let product = Product(name: item.name, category: item.category)
+        context.insert(product)
+        item.product = product
+        return product
+    }
+
     var category: GroceryCategory {
         get { GroceryCategory(rawValue: categoryRaw) ?? .other }
         set { categoryRaw = newValue.rawValue }
@@ -103,6 +117,17 @@ extension Product {
             package.quantityUnit = base
             package.addEvent(.note, date: date,
                              detail: "\(before) recorded as \(Quantity.text(Quantity.value(package.startingAmountMilli), unit: base)), so later label changes don't alter it")
+        }
+    }
+
+    // Whether a new label serving would leave packages already bought without servings and
+    // nutrition: nothing converts grams to millilitres.
+    func losesServings(changingTo size: Double?, _ unit: MeasureUnit) -> Bool {
+        (packages ?? []).contains { package in
+            // One counted in servings is about to be stored in the current serving's unit.
+            let base = package.quantityUnit == .serving ? servingUnit?.baseUnit ?? .serving : package.quantityUnit
+            return converter(baseUnit: base).baseUnitsPerServing != nil
+                && QuantityConverter(baseUnit: base, servingSize: size, servingUnit: unit).baseUnitsPerServing == nil
         }
     }
 

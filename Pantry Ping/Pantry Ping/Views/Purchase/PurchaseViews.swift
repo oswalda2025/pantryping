@@ -108,16 +108,11 @@ struct NewGroceryView: View {
             }
             ProductFields(draft: $product)
             PackageFields(draft: $package, units: units, showsDates: !isScanned)
-
-            if let errorMessage {
-                Section {
-                    Text(errorMessage).foregroundStyle(.red)
-                }
-            }
         }
         .navigationTitle("New Item")
         .navigationBarTitleDisplayMode(.inline)
         .keyboardDoneButton()
+        .problemAlert($errorMessage)
         .toolbar {
             if showsCancel {
                 ToolbarItem(placement: .cancellationAction) {
@@ -214,16 +209,11 @@ struct BuyAgainView: View {
                 units: PackageUnits.options(servingSize: product.servingSize, servingUnit: product.servingUnit),
                 showsDates: !package.requiresADate
             )
-
-            if let errorMessage {
-                Section {
-                    Text(errorMessage).foregroundStyle(.red)
-                }
-            }
         }
         .navigationTitle("Buy Again")
         .navigationBarTitleDisplayMode(.inline)
         .keyboardDoneButton()
+        .problemAlert($errorMessage)
         .toolbar {
             if showsCancel {
                 ToolbarItem(placement: .cancellationAction) {

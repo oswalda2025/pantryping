@@ -55,9 +55,9 @@ struct P11FixReviewTests {
         await phone.settle()
         #expect(phone.center.names == ["Milk"])
         phone.screen.phase = .background
-        try await Task.sleep(for: .milliseconds(250))
+        // Normally about 50 ms. It waits longer because a busy Mac can stall a test for seconds.
+        #expect(await phone.eventually { phone.center.names.isEmpty })
         #expect(try phone.savedNames().isEmpty)
-        #expect(phone.center.names.isEmpty)
     }
 
     @Test func comingBackAfterFreeingSpace() async throws {

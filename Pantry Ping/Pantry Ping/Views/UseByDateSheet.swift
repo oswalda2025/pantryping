@@ -22,6 +22,8 @@ struct UseByDateSheet: View {
     // while the date is exactly the suggested one; editing it makes it the user's own.
     @State private var source = ExpirationSource.entered
     @State private var appliedSuggestionDate: Date?
+    // Blocks a second tap from adding a second line to the item's history.
+    @State private var isSaving = false
 
     private var suggestion: StorageSuggestion? {
         // Food past its date before freezing doesn't get a fresh one by thawing.
@@ -116,7 +118,7 @@ struct UseByDateSheet: View {
                 Section {
                     Toggle("Set a use-by date", isOn: $hasDate.animation())
                     if hasDate {
-                        HStack {
+                        AdaptiveStack {
                             DatePicker("Use by", selection: $date, displayedComponents: .date)
                             if source == .suggested { SuggestedTag() }
                         }
@@ -157,6 +159,8 @@ struct UseByDateSheet: View {
     }
 
     private func confirm() {
+        guard !isSaving else { return }
+        isSaving = true
         let chosenDate = hasDate ? date : nil
         // A passed date that's kept stays exactly what it was, "suggested" included.
         let source = keepsPassedDate && CalendarDay.isSame(chosenDate, item.expirationDate) ? item.expirationSource : source

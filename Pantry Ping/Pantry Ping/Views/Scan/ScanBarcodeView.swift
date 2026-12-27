@@ -81,7 +81,7 @@ struct ScanBarcodeView: View {
             }
 
             Section {
-                HStack {
+                AdaptiveStack {
                     TextField("Barcode number", text: $typedCode)
                         .keyboardType(.numberPad)
                         .accessibilityLabel("Barcode number")

@@ -99,9 +99,9 @@ struct EditPackageView: View {
                 }
 
                 Section {
-                    HStack {
+                    FormRowLayout {
                         Text("Price")
-                        Spacer()
+                    } value: {
                         Text(Money.symbol).foregroundStyle(.secondary)
                         TextField("Optional", text: $price.text)
                             .keyboardType(.decimalPad)
@@ -118,14 +118,11 @@ struct EditPackageView: View {
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(1...4)
                 }
-
-                if let errorMessage {
-                    Section { Text(errorMessage).foregroundStyle(.red) }
-                }
             }
             .navigationTitle("Edit \(item.displayName)")
             .navigationBarTitleDisplayMode(.inline)
             .keyboardDoneButton()
+            .problemAlert($errorMessage)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -173,13 +170,19 @@ struct EditProductView: View {
         NavigationStack {
             Form {
                 ProductFields(draft: $draft)
-                if let errorMessage {
-                    Section { Text(errorMessage).foregroundStyle(.red) }
+                if product.losesServings(changingTo: draft.servingSizeEntry.valueOrSaved, draft.servingUnit) {
+                    Section {
+                        Label("With this serving size, items you've already bought will lose their servings and nutrition.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    }
                 }
             }
             .navigationTitle("Edit Saved Product")
             .navigationBarTitleDisplayMode(.inline)
             .keyboardDoneButton()
+            .problemAlert($errorMessage)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

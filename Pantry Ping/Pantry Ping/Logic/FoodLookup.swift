@@ -160,7 +160,7 @@ enum FoodLookup {
                 return .success(nil)
             }
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                // e.g. 429 "too many requests" on the demo key — try the next database.
+                // e.g. 429 "too many requests": try the next database.
                 return .failure(URLError(.badServerResponse))
             }
             guard data.count <= maximumResponseBytes else {

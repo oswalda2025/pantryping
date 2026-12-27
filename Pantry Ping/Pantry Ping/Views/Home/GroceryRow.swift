@@ -8,6 +8,8 @@ import SwiftUI
 // One grocery in a list: name, where it is, and how urgent it is.
 struct GroceryRow: View {
     let item: GroceryItem
+    // Whether the kitchen holds more packages of the same product.
+    let hasOtherPackages: Bool
     @Environment(\.now) private var now
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -54,14 +56,14 @@ struct GroceryRow: View {
             Text(locationLine)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                // Wrap rather than cut off at large text sizes.
-                .fixedSize(horizontal: false, vertical: true)
             if item.shouldSuggestUseByDate {
                 Text("Add a use-by date?")
                     .font(.caption)
                     .foregroundStyle(.tint)
             }
         }
+        // Wrap rather than cut off at large text sizes.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func statusIcon(_ status: ExpirationStatus) -> some View {
@@ -87,7 +89,7 @@ struct GroceryRow: View {
             parts.append(item.remainingText)
         }
         // With several open packages of the same product, the purchase date tells them apart.
-        if (item.product?.activePackages.count ?? 0) > 1 {
+        if hasOtherPackages {
             parts.append(item.purchaseLabel)
         }
         return parts.joined(separator: " · ")

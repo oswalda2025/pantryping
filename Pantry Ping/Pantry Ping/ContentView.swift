@@ -6,8 +6,8 @@
 import SwiftUI
 import SwiftData
 
-// The root of the app: five tabs, plus the app-wide "now" clock and reminder scheduling.
-// Settings and Saved Products open from the Kitchen tab's "More" menu.
+// The root of the app: the tabs (Log only in Fitness Mode), plus the app-wide "now" clock,
+// saving, and reminder scheduling. Settings and Saved Products open from the Kitchen's toolbar.
 struct ContentView: View {
     // @State lets this view own a value; changing it redraws everything that reads it.
     @State private var now = Date.now

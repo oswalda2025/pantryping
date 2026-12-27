@@ -9,25 +9,34 @@ import SwiftData
 // What just left the kitchen, so an Undo banner can bring it back after a mis-tap.
 struct ResolvedNotice: Identifiable {
     let id = UUID()
-    let item: GroceryItem
     let message: String
+    private let food: any PersistentModel
+    private let putBack: (ModelContext) -> Void
     // Set when the rest was logged as eaten: undoing removes that entry instead.
-    var loggedRest: UsageEntry?
+    private let loggedRest: UsageEntry?
 
     init(item: GroceryItem, loggedRest: UsageEntry? = nil) {
-        self.item = item
-        self.loggedRest = loggedRest
         message = "\(item.displayName): \(item.status.displayName)"
+        food = item
+        putBack = { item.undoResolve(in: $0) }
+        self.loggedRest = loggedRest
+    }
+
+    init(meal: PreparedMeal, loggedRest: UsageEntry? = nil) {
+        message = "\(meal.name): \(meal.status.displayName)"
+        food = meal
+        putBack = { _ in if meal.canRestoreToKitchen { meal.status = .active } }
+        self.loggedRest = loggedRest
     }
 
     func undo(in context: ModelContext) {
         // It may have been undone in the Food Log, or deleted, while the banner was showing.
         func isGone(_ model: any PersistentModel) -> Bool { model.isDeleted || model.modelContext == nil }
-        guard !isGone(item) else { return }
+        guard !isGone(food) else { return }
         if let loggedRest {
             if !isGone(loggedRest) { loggedRest.undo(in: context) }
         } else {
-            item.undoResolve(in: context)
+            putBack(context)
         }
     }
 }
@@ -94,6 +103,8 @@ private struct UsedUpQuestion<Food>: ViewModifier {
 private struct UndoBanner: ViewModifier {
     @Binding var notice: ResolvedNotice?
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
@@ -101,18 +112,22 @@ private struct UndoBanner: ViewModifier {
                 HStack(spacing: 12) {
                     Text(notice.message)
                         .font(.subheadline.weight(.medium))
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     Spacer(minLength: 8)
-                    Button("Undo") {
+                    Button {
                         withAnimation {
                             notice.undo(in: modelContext)
                             self.notice = nil
                         }
+                    } label: {
+                        Text("Undo")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(.rect)
                     }
                     .font(.subheadline.weight(.semibold))
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.vertical, 2)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                 .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
                 .padding(.horizontal)
@@ -123,7 +138,11 @@ private struct UndoBanner: ViewModifier {
                 // the screen changes (e.g. popping back from an item); a cancelled timer must
                 // not hide the banner, so only a sleep that ran its full time does.
                 .task(id: notice.id) {
-                    guard (try? await Task.sleep(for: .seconds(6))) != nil else { return }
+                    // VoiceOver doesn't notice the banner by itself, and needs longer to reach it.
+                    var spoken = AttributedString("\(notice.message). Undo is at the bottom of the screen.")
+                    spoken.accessibilitySpeechAnnouncementPriority = .high
+                    AccessibilityNotification.Announcement(spoken).post()
+                    guard (try? await Task.sleep(for: .seconds(isVoiceOverOn ? 30 : 6))) != nil else { return }
                     withAnimation { self.notice = nil }
                 }
             }
@@ -143,11 +162,12 @@ extension View {
     }
 
     // The same question for a prepared meal.
-    func usedUpQuestion(for meal: Binding<PreparedMeal?>, onDone: @escaping () -> Void) -> some View {
+    func usedUpQuestion(for meal: Binding<PreparedMeal?>, onDone: @escaping (ResolvedNotice) -> Void) -> some View {
         modifier(UsedUpQuestion(food: meal, remainingText: \.remainingText) { meal, ateTheRest in
             guard meal.status == .active else { return }
-            if !ateTheRest || UsedUpFlow.logTheRest(of: meal) == nil { UsedUpFlow.finish(meal) }
-            onDone()
+            let entry = ateTheRest ? UsedUpFlow.logTheRest(of: meal) : nil
+            if entry == nil { UsedUpFlow.finish(meal) }
+            onDone(ResolvedNotice(meal: meal, loggedRest: entry))
         })
     }
 

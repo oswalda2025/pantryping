@@ -112,6 +112,19 @@ struct KeyboardDoneButton: ViewModifier {
 }
 
 extension View {
+    // Says why a form can't be saved. A row in the form could be off screen, and VoiceOver
+    // wouldn't mention it.
+    func problemAlert(_ problem: Binding<String?>) -> some View {
+        alert("Couldn't Save", isPresented: Binding(
+            get: { problem.wrappedValue != nil },
+            set: { if !$0 { problem.wrappedValue = nil } }
+        )) {
+            Button("OK") {}
+        } message: {
+            Text(problem.wrappedValue ?? "")
+        }
+    }
+
     func keyboardDoneButton() -> some View {
         modifier(KeyboardDoneButton())
     }

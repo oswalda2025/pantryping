@@ -74,7 +74,9 @@ enum Quantity {
         case .mass, .volume: digits = 1
         case .count, .serving, .portion: digits = 2
         }
-        return "\(number(value, maxFractionDigits: digits)) \(unit.label(for: value))"
+        // The label goes with the number shown: 1.003 reads "1 portion", not "1 portions".
+        let shown = (value * pow(10, Double(digits))).rounded(.toNearestOrEven) / pow(10, Double(digits))
+        return "\(number(value, maxFractionDigits: digits)) \(unit.label(for: shown))"
     }
 }
 

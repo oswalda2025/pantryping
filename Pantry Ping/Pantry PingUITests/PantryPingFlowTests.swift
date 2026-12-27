@@ -46,6 +46,8 @@ final class PantryPingFlowTests: PantryPingUITestCase {
         XCTAssertEqual(cans.count, 2)
         XCTAssertTrue(app.staticTexts["Your Food"].exists)
         XCTAssertTrue(cans.firstMatch.label.contains("days left"), "Row label was: \(cans.firstMatch.label)")
+        // The purchase date tells them apart.
+        XCTAssertTrue(cans.firstMatch.label.contains("Bought"), "Row label was: \(cans.firstMatch.label)")
     }
 
     func testSaveIsDisabledWithoutAName() {

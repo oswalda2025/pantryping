@@ -80,7 +80,6 @@ struct InventoryTests {
 
         let entry = try box.use(try box.milli(for: 31, unit: .gram), reason: .ate)
         #expect(box.remainingAmountMilli == 279_000)
-        #expect(box.remainingServings == 4.5)
         // Shown with the phone's own decimal separator.
         #expect(box.remainingText == "279 g · \(4.5.formatted()) servings")
         // Half a serving of 260 kcal.
