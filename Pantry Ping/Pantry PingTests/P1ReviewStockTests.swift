@@ -66,7 +66,9 @@ struct StockReviewTests {
                     let (v, u) = Bool.random(using: &r) ? (Double.random(in: 0.01...80, using: &r), MeasureUnit.gram) : (Double.random(in: 0.05...2, using: &r), .serving)
                     let exact = u == .gram ? v : v * 28.35, uses = live.count, before = bag.remainingAmountMilli
                     guard let m = try? bag.milli(for: v, unit: u) else { continue }
-                    let allowed = max(5, exact * 1000 / 2000, min(Double(uses + 2) / 2, exact * 250)) + 1
+                    // Grams are stored as typed, so past uses are no reason to change them.
+                    let drift = u == .gram ? 0 : min(Double(uses + 2) / 2, exact * 250)
+                    let allowed = max(5, exact * 1000 / 2000, drift) + 1
                     #expect(abs(Double(m) - exact * 1000) <= allowed, "typed \(exact) g took \(m), uses \(uses), left \(before)")
                     if m <= before { try bag.use(m, reason: .ate) } else { #expect(throws: InventoryError.self) { try bag.use(m, reason: .ate) } }
                 case 6...8: if let e = live.randomElement(using: &r) {
@@ -94,7 +96,9 @@ struct StockReviewTests {
             for _ in 0..<uses { try bag.use(Int(each * 1000), reason: .other) }
             var worst = 0.0
             for i in 1..<1000 { let v = left * Double(i) / 1000; if let m = try? bag.milli(for: v, unit: unit), m == bag.remainingAmountMilli { worst = max(worst, left - v) } }
-            #expect(worst / left <= 0.25, "\(label): \(worst) of \(left)")
+            // Every use here is exact, so only the 0.005 for typing what the screen shows is allowed,
+            // plus half a thousandth because the typed amount is itself rounded (0.4945 → 0.495).
+            #expect(worst < 0.0056, "\(label): \(worst) of \(left)")
         }
     }
 

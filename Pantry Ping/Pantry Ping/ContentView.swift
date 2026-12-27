@@ -15,6 +15,8 @@ struct ContentView: View {
     // @Environment reads values the system provides — here, whether the app is on screen.
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
+    // The system's, except in tests.
+    @Environment(\.reminderCenter) private var reminderCenter
     // Missing only in previews.
     @Environment(SampleKitchen.self) private var sampleKitchen: SampleKitchen?
 
@@ -39,6 +41,9 @@ struct ContentView: View {
     private var datedGroceries: [GroceryItem]
     @Query(filter: #Predicate<PreparedMeal> { $0.statusRaw == "active" && $0.expirationDate != nil })
     private var datedMeals: [PreparedMeal]
+
+    // True while changes are waiting because a save failed.
+    @State private var hasUnsavedFailure = false
 
     // Plain copies of what reminders need. When any name, date, or date source changes,
     // this array changes, and the `.task(id:)` below reschedules everything.
@@ -109,11 +114,12 @@ struct ContentView: View {
                 // automatic save if iOS closes it in the background.
                 ChangeSaver.shared.save(modelContext)
             }
+            hasUnsavedFailure = ChangeSaver.shared.hasUnsavedFailure
         }
         // Saves changes from every screen within about a second, and says so if that fails.
         .task {
             while !Task.isCancelled {
-                ChangeSaver.shared.saveAutomatically(modelContext)
+                saveChanges()
                 // Nothing in the sample kitchen is kept, so there's nothing to warn about.
                 if !isSampleKitchen { ChangeSaver.shared.showAlertIfNeeded(for: modelContext) }
                 try? await Task.sleep(for: .seconds(1))
@@ -124,9 +130,10 @@ struct ContentView: View {
             now = .now
         }
         // `.task(id:)` runs this async work on appear and again whenever the id changes
-        // (groceries edited, reminders toggled, or a new day) — cancelling any older run.
+        // (groceries edited, reminders toggled, a new day, or a save that works after one failed)
+        // — cancelling any older run.
         .task(id: ReminderSchedule(items: reminderItems, enabled: remindersEnabled, now: now,
-                                   onboarded: hasCompletedOnboarding)) {
+                                   onboarded: hasCompletedOnboarding, hasUnsavedFailure: hasUnsavedFailure)) {
             await updateReminders()
         }
     }
@@ -171,21 +178,32 @@ struct ContentView: View {
 
     private var isSampleKitchen: Bool { sampleKitchen?.isOpen == true }
 
-    // False when the saved database couldn't be opened, or opened but couldn't be read. Also
-    // false in the sample kitchen: reminders are about real food, so the ones already scheduled
-    // stay as they are during a visit, and are brought up to date after leaving.
-    private var databaseIsReadable: Bool {
-        !isSampleKitchen && DatabaseLoader.failedStoreURL == nil && _datedGroceries.fetchError == nil && _datedMeals.fetchError == nil
+    private func saveChanges() {
+        ChangeSaver.shared.saveAutomatically(modelContext)
+        hasUnsavedFailure = ChangeSaver.shared.hasUnsavedFailure
+    }
+
+    // The food reminders are about: always the real kitchen's, even while the samples are showing.
+    // nil when the saved database couldn't be opened, or opened but couldn't be read.
+    private func savedReminderItems() -> [ReminderItem]? {
+        guard DatabaseLoader.failedStoreURL == nil else { return nil }
+        return try? ExpirationReminders.savedItems(in: sampleKitchen?.realContainer ?? modelContext.container)
     }
 
     private func updateReminders() async {
+        // The change that led here may not be saved yet, and only saved food gets reminders.
+        saveChanges()
         // Ask for permission the first time there's actually something to remind about,
         // so the system prompt appears in context rather than at first launch.
-        // Never while the welcome screens are showing.
-        if databaseIsReadable && remindersEnabled && hasCompletedOnboarding && !reminderItems.isEmpty {
-            _ = await ExpirationReminders.requestAuthorizationIfNeeded()
+        // Never while the welcome screens or the samples are showing.
+        if !isSampleKitchen && DatabaseLoader.failedStoreURL == nil && remindersEnabled && hasCompletedOnboarding
+            && !reminderItems.isEmpty {
+            _ = await ExpirationReminders.requestAuthorizationIfNeeded(center: reminderCenter)
         }
-        await ExpirationReminders.refresh(for: reminderItems, enabled: remindersEnabled, databaseIsReadable: databaseIsReadable)
+        // Read after the question, which can stay on screen for a while.
+        let items = savedReminderItems()
+        await ExpirationReminders.refresh(for: items ?? [], enabled: remindersEnabled, databaseIsReadable: items != nil,
+                                          center: reminderCenter)
     }
 }
 
@@ -206,6 +224,7 @@ private struct ReminderSchedule: Equatable {
     let enabled: Bool
     let now: Date
     let onboarded: Bool
+    let hasUnsavedFailure: Bool
 }
 
 #Preview {

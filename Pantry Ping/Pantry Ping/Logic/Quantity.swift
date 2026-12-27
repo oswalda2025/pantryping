@@ -38,14 +38,24 @@ enum Quantity {
     // 1-oz serving of a 3-lb bag is 28.350 g, but only 28.327 g is left. So `uses`, the number
     // already taken out, widens it by half a milli-unit each. That part never passes a quarter
     // of the amount, so after hundreds of uses a small one still isn't taken for the rest.
+    // It's only for units that round (see `rounds`): 0.08 of the last 0.10 servings is exact, so
+    // the other 0.02 is real food. `unitSize` is the typed unit in base units (28.3495 for oz).
     // Check that `milli` is more than 0 first: rounded to nothing, it isn't "the rest".
-    static func snapped(_ milli: Int, toRemaining remaining: Int, uses: Int) -> Int {
+    static func snapped(_ milli: Int, toRemaining remaining: Int, uses: Int, unitSize: Double) -> Int {
         // Nothing is left, so there is no "rest" for it to be.
         guard remaining > 0 else { return milli }
         // The package size and this amount are rounded too, hence the 2.
-        let drift = min((uses + 2) / 2, milli / 4)
+        let drift = rounds(unitSize) ? min((uses + 2) / 2, milli / 4) : 0
         let tolerance = max(5, milli / 2000, drift)
         return abs(milli - remaining) <= tolerance ? remaining : milli
+    }
+
+    // Whether amounts in a unit of this size can get rounded when stored. Whole base units (a gram,
+    // a 2-piece serving) don't; an ounce does, and so does an eighth of a 28.5 g serving.
+    // It asks about the unit, not the amount: half a 28.35 g serving happens to be exact, but the
+    // quarter servings taken before it weren't.
+    private static func rounds(_ unitSize: Double) -> Bool {
+        abs(unitSize - unitSize.rounded()) > 1e-6
     }
 
     static func value(_ milli: Int) -> Double {

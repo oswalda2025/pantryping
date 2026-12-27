@@ -90,7 +90,7 @@ extension PreparedMeal {
         }
         guard let base else { throw InventoryError.noConversion(from: unit) }
         return Quantity.snapped(try Quantity.recordable(base), toRemaining: remainingAmountMilli,
-                                uses: (usageEntries ?? []).count)
+                                uses: (usageEntries ?? []).count, unitSize: base / value)
     }
 
     var canRestoreToKitchen: Bool {

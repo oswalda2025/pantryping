@@ -91,7 +91,7 @@ extension GroceryItem {
             throw InventoryError.noConversion(from: unit)
         }
         return Quantity.snapped(try Quantity.recordable(base), toRemaining: available,
-                                uses: (usageEntries ?? []).count)
+                                uses: (usageEntries ?? []).count, unitSize: base / value)
     }
 
     // Nutrition for an amount of this package, scaled from the product's per-serving values.

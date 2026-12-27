@@ -394,29 +394,50 @@ enum FoodLookup {
         return name.localizedCaseInsensitiveContains(brand) ? name : cleaned("\(brand) \(name)")
     }
 
-    // "18 ONZ", "510 g", "18 oz/510 g" → the first usable size, preferring grams or ml.
+    // "18 ONZ", "510 g", "18 oz/510 g" → the size on the label, preferring a metric one.
+    // Only a size that's clear is used. Fractions ("1/2 lb"), ranges ("5-6 oz") and sizes in two
+    // parts ("1 lb 8 oz") are left for the user to type, unless a clear one stands beside them.
     // "1,000 g" is a kilo on a US label and could be 1 g on a German one, so a size like that is
     // skipped: the user types it, which is better than being wrong by a thousand times.
     nonisolated static func parsePackageSize(_ text: String) -> (Double, MeasureUnit)? {
-        let pattern = /([0-9][0-9.,]*)\s*(fl\.?\s*oz|onz|oz|lbs?|kg|grm|g|mlt|ml|l)\b/.ignoresCase()
-        var found: [(Double, MeasureUnit)] = []
+        // The number, then a metric unit or another one. Units that `unit(from:)` can't read, like
+        // "cl" and "quart", are here because a size beside them may be only part of the whole.
+        let pattern = /([.,]?\p{N}[\p{N}.,]*)\s*(?:(kg|kilograms?|grm|grams?|g|mlt|ml|milliliters?|cl|dl|l|liters?|litres?)|(fl\.?\s*oz|onz|ozs?|ounces?|lbs?|pounds?|qts?|quarts?|pts?|pints?|gal|gallons?))\b/
+            .ignoresCase()
+        var metric: [(Double, MeasureUnit)] = [], other: [(Double, MeasureUnit)] = []
+        var hasUnclearMetric = false, hasUnclearOther = false
         // A real size is short. Searching a huge run of digits would freeze the app.
-        let text = String(text.prefix(maximumNameLength))
+        // Counted in code points, because one visible letter can carry thousands of accents.
+        let text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(maximumNameLength)))
         for match in text.matches(of: pattern) {
-            guard !isEndOfGroupedNumber(match.1, in: text),
-                  let number = usable(number(String(match.1))), number > 0,
-                  let unit = unit(from: String(match.2), allowed: nil) else { continue }
-            found.append((number, unit))
+            let isMetric = match.2 != nil
+            let unit = (match.2 ?? match.3).flatMap { Self.unit(from: String($0), allowed: nil) }
+            if isWholeNumber(after: text[..<match.1.startIndex]),
+               let number = usable(number(String(match.1))), number > 0, let unit {
+                if isMetric { metric.append((number, unit)) } else { other.append((number, unit)) }
+            } else if isMetric {
+                hasUnclearMetric = true
+            } else {
+                hasUnclearOther = true
+            }
         }
-        return found.first { $0.1 == .gram || $0.1 == .milliliter } ?? found.first
+        let sizes = metric.isEmpty ? other : metric
+        guard let size = sizes.first, !(metric.isEmpty ? hasUnclearOther : hasUnclearMetric) else { return nil }
+        // "16 oz/1 lb" is one size written twice; "1 lb 8 oz" isn't. Close isn't enough: "1 lb 15.9 oz".
+        let agree = sizes.allSatisfy {
+            $0.1.dimension != size.1.dimension
+                || abs($0.0 * $0.1.factorToBase / (size.0 * size.1.factorToBase) - 1) < 0.005
+        }
+        return agree ? size : nil
     }
 
-    // True for the "500" in "1 500 g" or "1'500 g", which could be 1500 g (or one pack of 500 g).
-    nonisolated private static func isEndOfGroupedNumber(_ number: Substring, in text: String) -> Bool {
-        guard number.prefix(while: \.isNumber).count == 3 else { return false }
-        let before = text[..<number.startIndex].suffix(2)
-        guard before.count == 2, let digit = before.first, let gap = before.last else { return false }
-        return digit.isNumber && (gap.isWhitespace || gap == "'" || gap == "\u{2019}")
+    // Whether a number is all there, judging by the text before it. Not the "2" in "1/2 lb", the
+    // "6" in "5-6 oz", or the "500" in "1 500 g" (1500 g, or one pack of 500 g?). It's fine after
+    // nothing, a bracket or "=", a word ("NET WT 15 OZ", "18 oz/510 g"), or a pack count ("6 x").
+    nonisolated private static func isWholeNumber(after before: Substring) -> Bool {
+        let fine = /(^|[(\[=~≈]|[\p{L}%)\]][.,]?(\s|\s*[\/|:;,]|\s+[-–—]\s)|[1-9][0-9]*\s*[x×])\s*$/.ignoresCase()
+        let range = /\p{N}\s*(to|or|and)\s+$/.ignoresCase()
+        return before.contains(fine) && !before.contains(range)
     }
 
     nonisolated private static func unit(from text: String, allowed: Set<MeasureUnit>?) -> MeasureUnit? {

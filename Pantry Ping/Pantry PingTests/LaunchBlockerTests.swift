@@ -240,7 +240,7 @@ struct PurchaseTests {
 }
 
 struct RecoveryReminderTests {
-    private final class FakeCenter: PendingReminders {
+    private final class FakeCenter: ReminderCenter {
         var pending = [ExpirationReminders.identifierPrefix + "2026-12-27", "someone-else"].map {
             UNNotificationRequest(identifier: $0, content: UNMutableNotificationContent(), trigger: nil)
         }
@@ -248,6 +248,11 @@ struct RecoveryReminderTests {
         func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
             pending.removeAll { identifiers.contains($0.identifier) }
         }
+        func add(_ request: UNNotificationRequest) async throws { pending.append(request) }
+        func deliveredReminders() async -> [DeliveredReminder] { [] }
+        func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {}
+        func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
+        func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { true }
     }
 
     @MainActor

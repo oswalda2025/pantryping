@@ -3,11 +3,12 @@
 //  Pantry Ping
 //
 //  Plans and schedules local "use it soon" reminders.
-//  Deliberately knows nothing about SwiftData or GroceryItem: callers hand in
-//  plain values, which keeps the planning logic pure and easy to unit test.
+//  The planning deliberately knows nothing about SwiftData or GroceryItem: it's handed
+//  plain values, which keeps it pure and easy to unit test. See the end for where they come from.
 //
 
-import Foundation
+import SwiftData
+import SwiftUI
 import UserNotifications
 
 /// The minimum an item needs to contribute to a reminder.
@@ -63,13 +64,36 @@ nonisolated struct ReminderCleanup: Equatable, Sendable {
     var replace: [PlannedReminder] = []
 }
 
-/// The part of the notification center that recovery touches, so a test can stand in for it.
-protocol PendingReminders {
+/// The part of the notification center that reminders use, so a test can stand in for it.
+protocol ReminderCenter {
     func pendingNotificationRequests() async -> [UNNotificationRequest]
     func removePendingNotificationRequests(withIdentifiers identifiers: [String])
+    func add(_ request: UNNotificationRequest) async throws
+    func deliveredReminders() async -> [DeliveredReminder]
+    func removeDeliveredNotifications(withIdentifiers identifiers: [String])
+    func authorizationStatus() async -> UNAuthorizationStatus
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
 }
 
-extension UNUserNotificationCenter: PendingReminders {}
+extension UNUserNotificationCenter: ReminderCenter {
+    /// Only Pantry Ping's own reminders, never other apps'.
+    func deliveredReminders() async -> [DeliveredReminder] {
+        await deliveredNotifications()
+            .filter { $0.request.identifier.hasPrefix(ExpirationReminders.identifierPrefix) }
+            .map { notification in
+                DeliveredReminder(identifier: notification.request.identifier,
+                                  entries: ReminderEntry.list(from: notification.request.content.userInfo))
+            }
+    }
+
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        await notificationSettings().authorizationStatus
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var reminderCenter: any ReminderCenter = UNUserNotificationCenter.current()
+}
 
 /// A caseless enum used as a namespace: it can't be instantiated, and its
 /// static functions hold no state, so there is no "manager" object to keep alive.
@@ -192,10 +216,8 @@ enum ExpirationReminders {
 
     /// Asks for permission only if the user hasn't decided yet; returns whether alerts are allowed.
     /// `async` lets the caller `await` the system prompt without blocking the main thread.
-    static func requestAuthorizationIfNeeded() async -> Bool {
-        let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        switch settings.authorizationStatus {
+    static func requestAuthorizationIfNeeded(center: any ReminderCenter) async -> Bool {
+        switch await center.authorizationStatus() {
         case .notDetermined:
             return (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
         case .authorized, .provisional, .ephemeral:
@@ -214,11 +236,12 @@ enum ExpirationReminders {
 
     /// Replaces all of our pending reminders with a fresh plan.
     /// Always removes first, so turning reminders off (or losing permission) clears them.
-    static func reschedule(for items: [ReminderItem], enabled: Bool) async {
+    static func reschedule(for items: [ReminderItem], enabled: Bool,
+                           center: any ReminderCenter = UNUserNotificationCenter.current()) async {
         let previous = latestReschedule
         let current = Task {
             await previous?.value
-            await performReschedule(for: items, enabled: enabled)
+            await performReschedule(for: items, enabled: enabled, center: center)
         }
         latestReschedule = current
         await current.value
@@ -226,9 +249,9 @@ enum ExpirationReminders {
 
     /// Brings reminders in line with the kitchen, or leaves them alone if it can't be read.
     static func refresh(for items: [ReminderItem], enabled: Bool, databaseIsReadable: Bool,
-                        center: any PendingReminders = UNUserNotificationCenter.current()) async {
+                        center: any ReminderCenter = UNUserNotificationCenter.current()) async {
         switch update(databaseIsReadable: databaseIsReadable, enabled: enabled) {
-        case .reschedule: await reschedule(for: items, enabled: enabled)
+        case .reschedule: await reschedule(for: items, enabled: enabled, center: center)
         case .clearPending:
             await latestReschedule?.value
             await removePending(from: center)
@@ -237,20 +260,19 @@ enum ExpirationReminders {
     }
 
     /// Removes our pending reminders and nothing else.
-    private static func removePending(from center: any PendingReminders) async {
+    private static func removePending(from center: any ReminderCenter) async {
         let ours = await center.pendingNotificationRequests()
             .map(\.identifier)
             .filter { $0.hasPrefix(identifierPrefix) }
         center.removePendingNotificationRequests(withIdentifiers: ours)
     }
 
-    private static func performReschedule(for items: [ReminderItem], enabled: Bool) async {
-        let center = UNUserNotificationCenter.current()
+    private static func performReschedule(for items: [ReminderItem], enabled: Bool, center: any ReminderCenter) async {
         await removePending(from: center)
         await cleanUpDelivered(for: items, enabled: enabled, center: center)
 
         guard enabled else { return }
-        let status = await center.notificationSettings().authorizationStatus
+        let status = await center.authorizationStatus()
         guard status == .authorized || status == .provisional || status == .ephemeral else { return }
 
         for reminder in plan(for: items, now: Date(), calendar: .current) {
@@ -275,13 +297,8 @@ enum ExpirationReminders {
 
     /// Removes delivered reminders about items that no longer need them, and rewrites mixed
     /// ones. Only Pantry Ping's own reminders are looked at — never other apps'.
-    private static func cleanUpDelivered(for items: [ReminderItem], enabled: Bool, center: UNUserNotificationCenter) async {
-        let delivered = await center.deliveredNotifications()
-            .filter { $0.request.identifier.hasPrefix(identifierPrefix) }
-            .map { notification in
-                DeliveredReminder(identifier: notification.request.identifier,
-                                  entries: ReminderEntry.list(from: notification.request.content.userInfo))
-            }
+    private static func cleanUpDelivered(for items: [ReminderItem], enabled: Bool, center: any ReminderCenter) async {
+        let delivered = await center.deliveredReminders()
         guard !delivered.isEmpty else { return }
         let cleanup = cleanup(delivered: delivered, items: items, calendar: .current)
         // With reminders turned off, nothing new is posted: mixed reminders are just removed.
@@ -370,6 +387,17 @@ enum ExpirationReminders {
 // tested. Only items still in the kitchen with a date qualify — finishing or throwing
 // something away is what stops its reminders.
 extension ExpirationReminders {
+    /// What a relaunch would find in the kitchen. Reminders outlive the app, so they follow this
+    /// and not the screens: a new context can't see changes that couldn't be saved, and those are
+    /// lost when the app closes.
+    static func savedItems(in container: ModelContainer) throws -> [ReminderItem] {
+        let saved = ModelContext(container)
+        return items(
+            from: try saved.fetch(FetchDescriptor<GroceryItem>(predicate: #Predicate { $0.statusRaw == "active" && $0.expirationDate != nil })),
+            meals: try saved.fetch(FetchDescriptor<PreparedMeal>(predicate: #Predicate { $0.statusRaw == "active" && $0.expirationDate != nil }))
+        )
+    }
+
     static func items(from packages: [GroceryItem], meals: [PreparedMeal]) -> [ReminderItem] {
         let groceries = packages.compactMap { item -> ReminderItem? in
             guard item.status == .active, let date = item.expirationDate else { return nil }

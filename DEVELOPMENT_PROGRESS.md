@@ -6,7 +6,7 @@ Read this first when resuming. It records where development stands, what was dec
 
 | | |
 | --- | --- |
-| **Branch** | `fix/p1-high-priority` (local), on top of `fix/p0-launch-blockers` (pushed) and `dev/v4-modes-meals`. `main` is still `ee3affb`. |
+| **Branch** | `fix/p1-high-priority` (pushed), on top of `fix/p0-launch-blockers` (pushed) and `dev/v4-modes-meals`. `main` is still `ee3affb`. |
 | **Database** | SchemaV4 (lightweight from V3). On-disk upgrade tests cover V1, V2 and V3 → V4. |
 | **Milestones 0–7** | Done (see the table below). |
 | **Milestone 8** | Done on the simulator: full suite green in one clean run, 0 warnings, 0 analyzer issues, dark mode and largest text checked (before the P0 and P1 fixes). Waiting on the owner's iPhone checks before merging. |
@@ -91,8 +91,24 @@ Read this first when resuming. It records where development stands, what was dec
 
 Test totals: **unit 278/278** (default region and German) · **UI 55/55 in one run** · Release build succeeds, 0 compiler warnings. The owner confirmed the camera permission request on a fresh iPhone install (2026-12-26).
 
+## Follow-up to the P0 and P1 review (2026-12-26)
+
+| Topic | What changed |
+| --- | --- |
+| Rounding | The allowance for past rounding now applies only when the typed unit isn't a whole number of base units (an ounce, a 28.5 g serving). 0.08 of the last 0.10 servings leaves 0.02 instead of taking everything. |
+| Reminders | They always come from what's **saved** in the **real** kitchen (`ExpirationReminders.savedItems`), never from unsaved changes or samples, and are redone when a save works after one failed. The setting works the same inside the sample kitchen. |
+| Label sizes | Only a clear size fills in the form. ".5 lb" is read; fractions, ranges and sizes in two parts ("1 lb 8 oz") are left blank unless a clear metric size stands beside them. |
+
+Test totals: **unit 333/333** (default region and German) · **UI 55/55 in one run** · Release build succeeds, 0 compiler warnings. Not checked: iOS's own pending list after a real app kill (the tests use a stand-in).
+
 ## Known issues / not done
 
+- Amounts in a unit that rounds can still absorb a tiny leftover after many uses: up to 0.02 of a piece after 40 uses with a 2.5-piece serving. Refusing the last real serving would be worse.
+- After 47 one-ounce uses of a 3 lb bag, typing "28.35 g" is refused because 28.327 g is left. "1 oz", "1 serving" and Use All finish the bag.
+- If the app is force-closed within about a second of a retried save working, its reminders are corrected at the next launch.
+- If the saved database can't be opened, turning reminders off and on again doesn't bring them back until a launch where it opens.
+- "cl" isn't read, so "75 cl (750 ml)" is left blank.
+- A label with a clear metric size that isn't the package ("16 oz, 28 g protein") still fills in that size.
 - A meal's "past their date" warning comes from its ingredients' current dates. If the item is deleted or gets a new date later, the warning is gone when the meal is edited. Keeping it would need a stored field (SchemaV5).
 - Package sizes with three decimals on a scanned label, such as "16.907 fl oz", are left blank for the user to type, because the database doesn't say which region wrote them.
 - A barcode *typed* in Arabic, Persian or Hindi digits isn't converted to 0-9, so its lookup finds nothing. Scanning is unaffected.
