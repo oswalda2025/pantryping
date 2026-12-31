@@ -57,9 +57,10 @@ final class BarcodeFlowTests: PantryPingUITestCase {
     func testUnknownBarcodeStillLetsYouAddTheProduct() {
         lookUp("000000000017")
         XCTAssertTrue(element(containing: "wasn't found").waitForExistence(timeout: 10))
-        type("Mystery Snack", into: app.textFields["Item name, e.g. Protein Granola"])
         // Only a purchase date this time: the use-by date stays empty.
+        // Before the name: on a small phone, typing it scrolls the date switch out of view.
         app.switches["Purchase date"].switches.firstMatch.tap()
+        type("Mystery Snack", into: app.textFields["Item name, e.g. Protein Granola"])
         app.navigationBars["New Item"].buttons["Save"].tap()
         XCTAssertTrue(row("Mystery Snack").waitForExistence(timeout: 10))
 
@@ -83,8 +84,9 @@ final class BarcodeFlowTests: PantryPingUITestCase {
         app.buttons["Look Up"].tap()
         XCTAssertTrue(element(containing: "Couldn't reach").waitForExistence(timeout: 10))
         tap(app.buttons["Add by Hand"], until: app.textFields["Item name, e.g. Protein Granola"])
-        type("Offline Snack", into: app.textFields["Item name, e.g. Protein Granola"])
+        // Before the name: on a small phone, typing it scrolls the date switch out of view.
         app.switches["Purchase date"].switches.firstMatch.tap()
+        type("Offline Snack", into: app.textFields["Item name, e.g. Protein Granola"])
         app.navigationBars["New Item"].buttons["Save"].tap()
         XCTAssertTrue(row("Offline Snack").waitForExistence(timeout: 10))
 

@@ -88,8 +88,12 @@ final class LaunchBlockerFlowTests: PantryPingUITestCase {
         XCTAssertTrue(element(containing: "Will be marked Thawed").waitForExistence(timeout: 5))
         XCTAssertFalse(element(containing: "turned off").exists, "This item has no date to turn off")
         app.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Add a Use-By Date"].waitForExistence(timeout: 10))
+        // Below the fold on a small phone.
+        for _ in 0..<8 where !element(containing: "Food State: Thawed").exists {
+            app.swipeUp(velocity: .slow)
+        }
         XCTAssertTrue(element(containing: "Food State: Thawed").waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Add a Use-By Date"].exists)
     }
 
     // Edit → Freezer on dated food: the old date goes off visibly, comes back if the move is
