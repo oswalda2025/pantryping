@@ -84,9 +84,11 @@ struct ContentView: View {
         }
         .alert("Saved Data Couldn't Be Opened", isPresented: $isShowingDatabaseProblem) {
             Button("Keep My Data", role: .cancel) {}
-            Button("Start Fresh…", role: .destructive) { isConfirmingFreshStart = true }
+            if DatabaseLoader.problem.offersFreshStart {
+                Button("Start Fresh…", role: .destructive) { isConfirmingFreshStart = true }
+            }
         } message: {
-            Text("Nothing has been deleted. Pantry Ping will try again next time it opens — an app update may fix this. Until then, changes you make won't be saved.")
+            Text(DatabaseLoader.problem.message)
         }
         .alert("Start Fresh?", isPresented: $isConfirmingFreshStart) {
             Button("Cancel", role: .cancel) {}

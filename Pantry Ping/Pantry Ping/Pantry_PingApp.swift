@@ -5,6 +5,7 @@
 //  Created by Dhiren Oswal on 22/09/26.
 //
 
+import SQLite3
 import SwiftUI
 import SwiftData
 import UserNotifications
@@ -77,13 +78,35 @@ struct KitchenRoot: View {
 }
 
 // Opens the database, upgrading older versions through the migration plan.
-// If the saved database can't be opened (for example, a future update with a migration
-// bug, or a full disk), the app must neither crash nor hide the user's data. It leaves the
-// file exactly as it is, runs on a temporary in-memory database, and asks the user.
-// A later fixed update will then open the untouched data normally.
+// If the saved database can't be opened or is damaged (a future update with a migration bug,
+// a full disk, a bad page in the file), the app must neither crash nor hide the user's data.
+// It leaves the file exactly as it is, runs on a temporary in-memory database, and asks the user.
 enum DatabaseLoader {
-    // Set when the saved database couldn't be opened this launch.
+    // Why the saved database couldn't be used. It decides what the user is told and offered.
+    enum Problem: Equatable {
+        case damaged, storageFull, other
+
+        var message: String {
+            switch self {
+            case .damaged:
+                "Part of your saved data is damaged. It has been left as it is, and nothing has been deleted. Changes you make now won't be saved. Start Fresh sets the damaged data aside in a backup file and starts an empty kitchen."
+            case .storageFull:
+                "Your iPhone is almost full. Your saved data hasn't been changed. Free up some space, then open Pantry Ping again. Until then, changes you make won't be saved."
+            case .other:
+                "Nothing has been deleted. Pantry Ping will try again next time it opens — an app update may fix this. Until then, changes you make won't be saved."
+            }
+        }
+
+        // A full iPhone doesn't mean bad data: setting it aside would only hide good food.
+        var offersFreshStart: Bool { self != .storageFull }
+    }
+
+    // Set when the saved database couldn't be used this launch.
     private(set) static var failedStoreURL: URL?
+    private(set) static var problem = Problem.other
+
+    // Below this much free space, a database that won't open is put down to the full iPhone.
+    static let almostFull = 100_000_000
 
     static func makeContainer(arguments: [String]) -> ModelContainer {
         let schema = Schema(versionedSchema: CurrentSchema.self)
@@ -119,22 +142,65 @@ enum DatabaseLoader {
     }
 
     // Separate so tests can point it at a deliberately broken file.
-    static func openOrRecover(schema: Schema, configuration: ModelConfiguration) -> ModelContainer {
+    static func openOrRecover(schema: Schema, configuration: ModelConfiguration,
+                              freeBytes: (URL) -> Int? = freeBytes(near:)) -> ModelContainer {
         failedStoreURL = nil
+        // Checked before anything else holds the file. SwiftData opens a damaged file without
+        // complaint, then crashes or shows an empty kitchen when it reaches the bad page.
+        if !configuration.isStoredInMemoryOnly && isDamaged(storeAt: configuration.url) {
+            return temporaryContainer(schema: schema, insteadOf: configuration.url, because: .damaged)
+        }
         // `do`/`catch` handles code that can fail (`try`).
         do {
             return try ModelContainer(for: schema, migrationPlan: PantryPingMigrationPlan.self,
                                       configurations: configuration)
         } catch {
             // Don't touch the file: the problem may be temporary or fixed by an update.
-            failedStoreURL = configuration.url
-            do {
-                return try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-            } catch {
-                // Even an in-memory database failed, which means the app itself is broken.
-                fatalError("Could not create the Pantry Ping database: \(error)")
+            let isFull = freeBytes(configuration.url).map { $0 < almostFull } ?? false
+            return temporaryContainer(schema: schema, insteadOf: configuration.url,
+                                      because: isFull ? .storageFull : .other)
+        }
+    }
+
+    private static func temporaryContainer(schema: Schema, insteadOf url: URL, because reason: Problem) -> ModelContainer {
+        failedStoreURL = url
+        problem = reason
+        do {
+            return try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        } catch {
+            // Even an in-memory database failed, which means the app itself is broken.
+            fatalError("Could not create the Pantry Ping database: \(error)")
+        }
+    }
+
+    // SQLite's own check of every page, on a read-only connection so the file can't change.
+    // Only a clear "this is damaged" counts: a busy, locked or unreadable file, or a full disk,
+    // is not damage.
+    // shortcut: reads the whole file at each launch (about 12 ms for 62 MB on a Mac); check
+    // less often if launch gets slow on a phone with a very large kitchen.
+    static func isDamaged(storeAt url: URL) -> Bool {
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        // Apple's SQLite can't open read-only without a "-wal" file. With none there is nothing
+        // pending, so the main file can be read as it stands ("immutable").
+        let hasChangesFile = FileManager.default.fileExists(atPath: url.path + "-wal")
+        let name = url.absoluteString + (hasChangesFile ? "" : "?immutable=1")
+        guard sqlite3_open_v2(name, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else { return false }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        var result = sqlite3_prepare_v2(database, "PRAGMA quick_check(1)", -1, &statement, nil)
+        if result == SQLITE_OK {
+            result = sqlite3_step(statement)
+            if result == SQLITE_ROW {
+                return sqlite3_column_text(statement, 0).map { String(cString: $0) } != "ok"
             }
         }
+        return result == SQLITE_CORRUPT || result == SQLITE_NOTADB
+    }
+
+    nonisolated static func freeBytes(near url: URL) -> Int? {
+        try? url.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityKey])
+            .volumeAvailableCapacity
     }
 
     // Only when the user chooses "Start Fresh": the unreadable file is renamed (never deleted),
