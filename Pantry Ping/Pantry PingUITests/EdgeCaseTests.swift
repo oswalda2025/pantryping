@@ -15,7 +15,7 @@ final class EdgeCaseTests: PantryPingUITestCase {
         tap(app.buttons["Log"].firstMatch, until: app.staticTexts["Nothing logged today"])
         tap(app.buttons["Shopping"].firstMatch, until: app.staticTexts["Your list is empty"])
         tap(app.buttons["History"].firstMatch, until: app.staticTexts["No purchases yet"])
-        tap(app.segmentedControls.buttons["Finished"], until: app.staticTexts["Nothing finished yet"])
+        tap(app.segmentedControls.buttons["Past Items"], until: app.staticTexts["No past items yet"])
     }
 
     func testInvalidAmountsAreRejectedAndMissingMacrosSayNotEntered() {
@@ -35,21 +35,21 @@ final class EdgeCaseTests: PantryPingUITestCase {
 
         type(XCUIKeyboardKey.delete.rawValue + "0.5", into: app.textFields["Amount"])
         XCTAssertTrue(element(containing: "Leaves 0.5 pieces").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(containing: "Nutrition not entered for this product").exists)
+        XCTAssertTrue(element(containing: "Nutrition not entered for this item").exists)
         XCTAssertTrue(save.isEnabled)
         keepScreenshot(named: "Use some with missing macros")
     }
 
     func testThrowingAwayMovesItemToHistory() {
         loadSamples()
-        tap(row("Strawberries"), until: app.buttons["Threw Away"])
-        app.buttons["Threw Away"].tap()
+        tap(row("Strawberries"), until: app.buttons["Thrown Away"])
+        app.buttons["Thrown Away"].tap()
         XCTAssertTrue(row("Spinach").waitForExistence(timeout: 5))
         XCTAssertFalse(row("Strawberries").exists)
 
-        tap(app.buttons["History"].firstMatch, until: app.segmentedControls.buttons["Finished"])
+        tap(app.buttons["History"].firstMatch, until: app.segmentedControls.buttons["Past Items"])
         let tossed = row("Strawberries")
-        tap(app.segmentedControls.buttons["Finished"], until: tossed)
+        tap(app.segmentedControls.buttons["Past Items"], until: tossed)
         XCTAssertTrue(tossed.label.contains("Thrown away today"), "History label was: \(tossed.label)")
     }
 }

@@ -22,21 +22,34 @@ struct UseByDateSheet: View {
     // while the date is exactly the suggested one; editing it makes it the user's own.
     @State private var source = ExpirationSource.entered
     @State private var appliedSuggestionDate: Date?
+    // Blocks a second tap from adding a second line to the item's history.
+    @State private var isSaving = false
 
     private var suggestion: StorageSuggestion? {
-        newState.flatMap { StorageGuidance.suggestion(for: $0, category: item.category) }
+        // Food past its date before freezing doesn't get a fresh one by thawing.
+        if keepsPassedDate { return nil }
+        return newState.flatMap { item.suggestion(for: $0, now: now) }
     }
+
+    // Freezing doesn't reset food: a date that passed before freezing still counts.
+    private let keepsPassedDate: Bool
 
     init(item: GroceryItem, newState: FoodState?) {
         self.item = item
         self.newState = newState
+        let keepsPassedDate = switch newState {
+        case .frozen: item.expirationStatus(now: .now) == .expired
+        case .thawed: item.datePassedBeforeFreezing()
+        default: false
+        }
+        self.keepsPassedDate = keepsPassedDate
         if let newState {
             // Opening keeps the package date; other changes start with no date.
-            _hasDate = State(initialValue: newState.keepsExistingDateByDefault && item.expirationDate != nil)
+            _hasDate = State(initialValue: keepsPassedDate || newState.keepsExistingDateByDefault && item.expirationDate != nil)
         } else {
             _hasDate = State(initialValue: true)
         }
-        if let newState, newState.keepsExistingDateByDefault, let existing = item.expirationDate {
+        if let newState, keepsPassedDate || newState.keepsExistingDateByDefault, let existing = item.expirationDate {
             // Keeping the package date means keeping it exactly — even if it has passed.
             _date = State(initialValue: existing)
         } else {
@@ -69,6 +82,17 @@ struct UseByDateSheet: View {
                     Label(guidance, systemImage: "info.circle")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                    if keepsPassedDate {
+                        Label("Its date has already passed. Freezing doesn't reset food, so the date is kept.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                    }
+                    if newState == .cooked && item.expirationStatus(now: now) == .expired {
+                        Label("Its date has passed. \(StorageGuidance.cookingWarning)",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    }
                 }
 
                 if let suggestion {
@@ -94,7 +118,7 @@ struct UseByDateSheet: View {
                 Section {
                     Toggle("Set a use-by date", isOn: $hasDate.animation())
                     if hasDate {
-                        HStack {
+                        AdaptiveStack {
                             DatePicker("Use by", selection: $date, displayedComponents: .date)
                             if source == .suggested { SuggestedTag() }
                         }
@@ -135,7 +159,11 @@ struct UseByDateSheet: View {
     }
 
     private func confirm() {
+        guard !isSaving else { return }
+        isSaving = true
         let chosenDate = hasDate ? date : nil
+        // A passed date that's kept stays exactly what it was, "suggested" included.
+        let source = keepsPassedDate && CalendarDay.isSame(chosenDate, item.expirationDate) ? item.expirationSource : source
         withAnimation {
             if let newState {
                 item.changeFoodState(to: newState, newExpirationDate: chosenDate, source: source, on: now)

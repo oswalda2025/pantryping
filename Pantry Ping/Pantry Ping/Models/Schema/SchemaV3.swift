@@ -6,6 +6,7 @@
 import Foundation
 import SwiftData
 
+// FROZEN: this is the exact shape shipped as version 3. Don't edit it — SchemaV4 is current.
 // Version 3 of the database: V2 plus a barcode and a nutrition source on each product,
 // so scanned products can be recognized again and their numbers credited.
 // It separates four ideas that V1 lumped together:

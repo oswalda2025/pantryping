@@ -8,17 +8,17 @@ import SwiftData
 
 // Two views of the past:
 // - Purchases: everything bought, grouped by day, with package sizes and costs.
-// - Finished: packages that left the kitchen (finished or thrown away), kept for history.
+// - Past Items: packages that left the kitchen (used up or thrown away), kept for history.
 struct HistoryView: View {
     enum Mode: String, CaseIterable, Identifiable {
         case purchases = "Purchases"
-        case finished = "Finished"
+        case finished = "Past Items"
         var id: String { rawValue }
     }
 
     @Query(sort: \GroceryItem.purchaseDate, order: .reverse) private var allPackages: [GroceryItem]
-    @Query(filter: #Predicate<GroceryItem> { $0.statusRaw != "active" })
-    private var resolvedItems: [GroceryItem]
+    // Taken from the list above: a second query would read most of the same items again.
+    private var resolvedItems: [GroceryItem] { allPackages.filter { $0.status != .active } }
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.now) private var now
@@ -69,14 +69,33 @@ struct HistoryView: View {
 
     // MARK: - Purchases
 
-    // Packages grouped by the day they were bought, newest day first.
+    // Packages grouped by the day they were bought, newest day first. Packages whose
+    // purchase date was never entered get their own group instead of a made-up day.
     private var purchaseDays: [(day: Date, packages: [GroceryItem])] {
-        let groups = Dictionary(grouping: allPackages) { Calendar.current.startOfDay(for: $0.purchaseDate) }
+        let known = allPackages.filter(\.purchaseDateKnown)
+        let groups = Dictionary(grouping: known) { Calendar.current.startOfDay(for: $0.purchaseDate) }
         return groups.keys.sorted(by: >).map { day in (day, groups[day] ?? []) }
+    }
+
+    private var undatedPurchases: [GroceryItem] {
+        allPackages.filter { !$0.purchaseDateKnown }
     }
 
     @ViewBuilder
     private var purchaseSections: some View {
+        if !undatedPurchases.isEmpty {
+            Section {
+                ForEach(undatedPurchases) { package in
+                    NavigationLink(value: package) {
+                        PurchaseRow(package: package)
+                    }
+                }
+            } header: {
+                Text("Purchase Date Not Entered")
+            } footer: {
+                Text(costSummary(undatedPurchases))
+            }
+        }
         ForEach(purchaseDays, id: \.day) { group in
             Section {
                 ForEach(group.packages) { package in
@@ -121,8 +140,8 @@ struct HistoryView: View {
         if !resolvedItems.isEmpty {
             Section {
                 let finishedCount = resolvedItems.filter { $0.status == .used }.count
-                HStack {
-                    countTile(finishedCount, label: "Finished", systemImage: "checkmark.circle.fill", tint: .green)
+                AdaptiveStack {
+                    countTile(finishedCount, label: "Used Up", systemImage: "checkmark.circle.fill", tint: .green)
                     countTile(resolvedItems.count - finishedCount, label: "Thrown Away", systemImage: "trash.fill", tint: .red)
                 }
             }
@@ -169,10 +188,10 @@ struct HistoryView: View {
         switch mode {
         case .purchases where allPackages.isEmpty:
             ContentUnavailableView("No purchases yet", systemImage: "bag",
-                                   description: Text("Groceries you add show up here, grouped by the day you bought them."))
+                                   description: Text("Items you add show up here, grouped by the day you bought them."))
         case .finished where resolvedItems.isEmpty:
-            ContentUnavailableView("Nothing finished yet", systemImage: "clock.arrow.circlepath",
-                                   description: Text("Groceries you mark Finished or Threw Away show up here."))
+            ContentUnavailableView("No past items yet", systemImage: "clock.arrow.circlepath",
+                                   description: Text("Items you mark Used Up or Thrown Away show up here."))
         default:
             EmptyView()
         }
@@ -186,16 +205,18 @@ private struct PurchaseRow: View {
     var body: some View {
         HStack(spacing: 12) {
             ProductThumbnail(data: package.product?.photoData, size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(package.displayName)
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let price = package.price {
-                Text(Money.text(price))
-                    .font(.subheadline.monospacedDigit())
+            FormRowLayout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(package.displayName)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } value: {
+                if let price = package.price {
+                    Text(Money.text(price))
+                        .font(.subheadline.monospacedDigit())
+                }
             }
         }
         .accessibilityElement(children: .combine)
@@ -229,9 +250,9 @@ private struct HistoryRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    // "Finished yesterday" / "Thrown away 3 days ago"
+    // "Used up yesterday" / "Thrown away 3 days ago"
     private var detailText: String {
-        let verb = item.status == .used ? "Finished" : "Thrown away"
+        let verb = item.status == .used ? "Used up" : "Thrown away"
         guard let date = item.dateResolved else { return verb }
         return "\(verb) \(GroceryItem.relativeDayText(from: date, now: now))"
     }

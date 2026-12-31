@@ -9,31 +9,70 @@ import SwiftUI
 import SwiftData
 import UserNotifications
 
+// Launch options for automated tests. They can empty the profile or swap the database, so the
+// App Store version ignores them completely.
+nonisolated enum TestArguments {
+    static var all: [String] {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments
+        #else
+        []
+        #endif
+    }
+}
+
 @main
 struct Pantry_PingApp: App {
     // The ModelContainer is the app's on-device database. It's created once at launch
     // and shared with every screen below.
     let modelContainer: ModelContainer
+    // Decides whether the screens show the real kitchen or the sample one.
+    let sampleKitchen: SampleKitchen
 
     init() {
-        let arguments = ProcessInfo.processInfo.arguments
+        let arguments = TestArguments.all
         // UI tests pass "-resetProfile" to see the first-launch welcome screens again.
         if arguments.contains("-resetProfile") {
-            for key in [ProfileKeys.hasCompletedOnboarding, ProfileKeys.name, ProfileKeys.householdType] {
+            for key in [ProfileKeys.hasCompletedOnboarding, ProfileKeys.name, ProfileKeys.householdType, AppMode.storageKey] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
         }
+        // UI tests that switch modes in Settings start from the default mode.
+        if arguments.contains("-resetMode") {
+            UserDefaults.standard.removeObject(forKey: AppMode.storageKey)
+        }
+        USDAKeyStore.shared.moveFromDefaults()
         modelContainer = DatabaseLoader.makeContainer(arguments: arguments)
+        // All saving goes through ChangeSaver, which notices failures; autosave hides them.
+        modelContainer.mainContext.autosaveEnabled = false
+        sampleKitchen = SampleKitchen(realContainer: modelContainer)
+        if DatabaseLoader.seedsSamples(arguments: arguments) {
+            SampleData.insertSampleGroceries(into: modelContainer.mainContext)
+            try? modelContainer.mainContext.save()
+        }
         // Without a delegate, iOS hides a reminder that arrives while the app is open.
         UNUserNotificationCenter.current().delegate = ForegroundNotifications.shared
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            KitchenRoot(sampleKitchen: sampleKitchen)
         }
-        // Makes the database available to every view via @Query and @Environment(\.modelContext).
-        .modelContainer(modelContainer)
+    }
+}
+
+// Shows the real kitchen, or the sample one after "Try Sample Items".
+struct KitchenRoot: View {
+    let sampleKitchen: SampleKitchen
+
+    var body: some View {
+        ContentView(announcesDatabaseProblem: sampleKitchen.visit == 0)
+            // A new identity rebuilds every screen, so no search, open item, or timer carries
+            // over from one kitchen to the other.
+            .id(sampleKitchen.visit)
+            // Makes the database available to every view via @Query and @Environment(\.modelContext).
+            .modelContainer(sampleKitchen.container)
+            .environment(sampleKitchen)
     }
 }
 
@@ -47,7 +86,7 @@ enum DatabaseLoader {
     private(set) static var failedStoreURL: URL?
 
     static func makeContainer(arguments: [String]) -> ModelContainer {
-        let schema = Schema(versionedSchema: SchemaV3.self)
+        let schema = Schema(versionedSchema: CurrentSchema.self)
         let configuration: ModelConfiguration
         if arguments.contains("-uiTesting") {
             // Automated UI tests start from an empty, throwaway in-memory database.
@@ -60,11 +99,23 @@ enum DatabaseLoader {
                     try? FileManager.default.removeItem(atPath: url.path + suffix)
                 }
             }
-            configuration = ModelConfiguration(url: url)
+            // Lets a test check what happens when the saved database can't be opened.
+            if arguments.contains("-breakStore") {
+                try? Data("not a database".utf8).write(to: url)
+            }
+            // A read-only database makes every save fail, like a full iPhone does.
+            configuration = ModelConfiguration(url: url, allowsSave: !arguments.contains("-failSaves"))
         } else {
             configuration = ModelConfiguration()
         }
         return openOrRecover(schema: schema, configuration: configuration)
+    }
+
+    // UI tests that need food to survive a restart pass "-seedSamples". It writes to the open
+    // database, so it only ever works together with one of the two throwaway test databases.
+    static func seedsSamples(arguments: [String]) -> Bool {
+        arguments.contains("-seedSamples") && failedStoreURL == nil
+            && (arguments.contains("-uiTesting") || arguments.contains("-uiTestingDiskStore"))
     }
 
     // Separate so tests can point it at a deliberately broken file.
@@ -88,25 +139,47 @@ enum DatabaseLoader {
 
     // Only when the user chooses "Start Fresh": the unreadable file is renamed (never deleted),
     // so a brand-new database is created on the next launch. Returns the backup's file name.
-    @discardableResult
-    static func moveAsideForFreshStart() -> String? {
-        guard let url = failedStoreURL else { return nil }
-        return moveAside(storeAt: url)
+    // Throws if the data couldn't be set aside completely; the old files are then put back.
+    static func moveAsideForFreshStart(
+        move: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
+    ) throws -> String {
+        guard let url = failedStoreURL else { throw FreshStartError.nothingMoved }
+        return try moveAside(storeAt: url, move: move)
+    }
+
+    enum FreshStartError: Error, Equatable {
+        case nothingMoved
+        // Some files were moved and couldn't be put back.
+        case partlyMoved
     }
 
     // Renames the store and its companion files (-wal, -shm) to "…-unreadable-<time>".
-    private static func moveAside(storeAt url: URL) -> String? {
+    // The companions hold the newest changes, and a new database would wipe a -wal file left
+    // behind by an old one. So the main file goes last (nothing new is created while it's still
+    // there), and if any move fails, the earlier ones are undone.
+    private static func moveAside(storeAt url: URL, move: (URL, URL) throws -> Void) throws -> String {
         let stamp = Int(Date.now.timeIntervalSince1970)
         let fileManager = FileManager.default
-        var backupName: String?
-        for suffix in ["", "-wal", "-shm"] {
-            let source = URL(fileURLWithPath: url.path + suffix)
-            guard fileManager.fileExists(atPath: source.path) else { continue }
-            let destination = URL(fileURLWithPath: url.path + "-unreadable-\(stamp)" + suffix)
-            try? fileManager.moveItem(at: source, to: destination)
-            if suffix.isEmpty { backupName = destination.lastPathComponent }
+        let backup = URL(fileURLWithPath: url.path + "-unreadable-\(stamp)")
+        var moved: [(from: URL, to: URL)] = []
+        do {
+            for suffix in ["-wal", "-shm", ""] {
+                let source = URL(fileURLWithPath: url.path + suffix)
+                // A missing companion is normal. A missing main file isn't: there'd be no backup.
+                guard fileManager.fileExists(atPath: source.path) || suffix.isEmpty else { continue }
+                let destination = URL(fileURLWithPath: backup.path + suffix)
+                try move(source, destination)
+                moved.append((source, destination))
+            }
+        } catch {
+            // Put back every file that can be, even if one can't: the -wal holds the newest changes.
+            var stuck = false
+            for file in moved.reversed() {
+                do { try move(file.to, file.from) } catch { stuck = true }
+            }
+            throw stuck ? FreshStartError.partlyMoved : .nothingMoved
         }
-        return backupName
+        return backup.lastPathComponent
     }
 }
 
@@ -117,6 +190,10 @@ final class ForegroundNotifications: NSObject, UNUserNotificationCenterDelegate 
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        // A quiet replacement of a stale reminder only updates the list — no banner, no sound.
+        if notification.request.content.userInfo[ExpirationReminders.quietUpdateKey] as? Bool == true {
+            return [.list]
+        }
+        return [.banner, .list, .sound]
     }
 }

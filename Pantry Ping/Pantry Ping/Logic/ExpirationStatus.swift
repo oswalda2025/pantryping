@@ -46,9 +46,12 @@ enum ExpirationStatus: Int, CaseIterable, Comparable {
     }
 
     // Plain-language text so urgency never depends on color alone.
-    // Suggested dates (from general guidance) get their own wording and never say "Expired":
-    // passing a guidance date doesn't mean the food is bad, and meeting it doesn't mean it's safe.
-    static func label(daysRemaining days: Int, isSuggested: Bool = false) -> String {
+    // A passed date says "Past date", not "Expired": many package dates are about quality,
+    // not safety (the stricter advice for leftovers and thawed food lives in FoodState).
+    // Suggested dates (from general guidance) get their own wording: passing a guidance date
+    // doesn't mean the food is bad, and meeting it doesn't mean it's safe.
+    // Frozen food's date is about quality only, since food kept frozen stays safe.
+    static func label(daysRemaining days: Int, isSuggested: Bool = false, isFrozen: Bool = false) -> String {
         if isSuggested {
             switch days {
             case ..<0: return "Past suggested date"
@@ -57,10 +60,18 @@ enum ExpirationStatus: Int, CaseIterable, Comparable {
             default: return "\(days) days left · suggested"
             }
         }
+        if isFrozen {
+            switch days {
+            case ..<0: return "Past best-quality date"
+            case 0: return "Best quality by today"
+            case 1: return "Best quality by tomorrow"
+            default: return "Best quality · \(days) days left"
+            }
+        }
         switch days {
-        case ..<(-13): return "Expired 2+ weeks ago"
-        case -1: return "Expired yesterday"
-        case ..<0: return "Expired \(-days) days ago"
+        case ..<(-13): return "Past date · 2+ weeks ago"
+        case -1: return "Past date · yesterday"
+        case ..<0: return "Past date · \(-days) days ago"
         case 0: return "Expires today"
         case 1: return "Expires tomorrow"
         default: return "\(days) days left"

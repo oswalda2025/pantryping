@@ -10,7 +10,8 @@ struct EatPortionSheet: View {
     let meal: PreparedMeal
 
     @Environment(\.dismiss) private var dismiss
-    @State private var amountText: String
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
+    @State private var amount: NumberEntry<Double>
     @State private var unit: MeasureUnit
     @State private var date = Date.now
     @State private var errorMessage: String?
@@ -22,21 +23,12 @@ struct EatPortionSheet: View {
         let firstUnit = meal.enterableUnits.first ?? meal.quantityUnit
         _unit = State(initialValue: firstUnit)
         // One portion is the common case; weights start empty.
-        _amountText = State(initialValue: firstUnit == .portion ? "1" : "")
+        _amount = State(initialValue: NumberEntry(firstUnit == .portion ? 1 : nil))
     }
 
     private var parsedMilli: Result<Int, InventoryError> {
-        guard let value = NumberInput.double(amountText) else { return .failure(.invalidAmount) }
-        do {
-            let milli = try meal.milli(for: value, unit: unit)
-            guard milli <= meal.remainingAmountMilli else {
-                return .failure(.notEnoughLeft(available: meal.remainingText))
-            }
-            return .success(milli)
-        } catch let error as InventoryError {
-            return .failure(error)
-        } catch {
-            return .failure(.invalidAmount)
+        amount.milli(left: meal.remainingAmountMilli, leftText: meal.remainingText) {
+            try meal.milli(for: $0, unit: unit)
         }
     }
 
@@ -49,8 +41,8 @@ struct EatPortionSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack {
-                        TextField("Amount", text: $amountText)
+                    AdaptiveStack {
+                        TextField("Amount", text: $amount.text)
                             .keyboardType(.decimalPad)
                             .accessibilityLabel("Amount")
                         Picker("Unit", selection: $unit) {
@@ -68,24 +60,28 @@ struct EatPortionSheet: View {
                     case .success(let milli):
                         Text("Leaves \(meal.amountText(milli: meal.remainingAmountMilli - milli)).")
                     case .failure(let error):
-                        Text(amountText.isEmpty ? "\(meal.remainingText) left." : error.localizedDescription)
-                            .foregroundStyle(amountText.isEmpty ? Color.secondary : Color.red)
+                        Text(amount.isBlank ? "\(meal.remainingText) left." : error.localizedDescription)
+                            .foregroundStyle(amount.isBlank ? Color.secondary : Color.red)
                     }
                 }
 
-                Section("Nutrition") {
-                    if let milli = validMilli, let summary = NutritionFormat.summary(meal.nutrition(forMilli: milli)) {
-                        Text(summary).foregroundStyle(.secondary)
-                    } else {
-                        Text(meal.batchNutrition.isEmpty ? "Nutrition not entered for this meal." : "Enter an amount to see nutrition.")
-                            .foregroundStyle(.secondary)
+                if mode.showsNutrition {
+                    Section("Nutrition") {
+                        if let milli = validMilli, let summary = NutritionFormat.summary(meal.nutrition(forMilli: milli)) {
+                            Text(summary).foregroundStyle(.secondary)
+                        } else {
+                            Text(meal.batchNutrition.isEmpty ? "Nutrition not entered for this meal." : "Enter an amount to see nutrition.")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 
                 Section {
                     DatePicker("When", selection: $date, in: ...Date.now)
                 } footer: {
-                    Text("Counts toward your food log.")
+                    if mode == .fitness {
+                        Text("Counts toward your food log.")
+                    }
                 }
 
                 if let errorMessage {

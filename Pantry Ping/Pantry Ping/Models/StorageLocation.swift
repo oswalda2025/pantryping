@@ -7,7 +7,7 @@ import Foundation
 
 // An enum is a fixed set of choices. The `String` raw values ("fridge", ...) are what get
 // saved to disk, so they must never be renamed once the app ships.
-// `CaseIterable` provides `allCases`, which pickers and filters will use later.
+// `CaseIterable` provides `allCases`, which pickers and filters use.
 enum StorageLocation: String, CaseIterable, Identifiable {
     case fridge
     case freezer

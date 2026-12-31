@@ -1,0 +1,78 @@
+# Builds Pantry Ping and runs its tests on every pull request and every push to main.
+# It needs no secrets, certificates, or write access. Tests are signed "to run locally"
+# (CODE_SIGN_IDENTITY=-), because the Simulator's Keychain refuses completely unsigned apps.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Lets you run it by hand from the Actions tab.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  PROJECT: Pantry Ping/Pantry Ping.xcodeproj
+  DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=26.5
+
+jobs:
+  # Make this one a required check for main in the repository settings.
+  unit-tests:
+    name: Build and unit tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build for release
+        run: >
+          xcodebuild build -project "$PROJECT" -scheme "Pantry Ping"
+          -configuration Release -destination "generic/platform=iOS Simulator"
+          -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Unit tests
+        run: >
+          xcodebuild test -project "$PROJECT" -scheme "Pantry Ping"
+          -destination "$DESTINATION" -parallel-testing-enabled NO
+          -only-testing:"Pantry PingTests"
+          -derivedDataPath build -resultBundlePath unit.xcresult CODE_SIGN_IDENTITY=-
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: unit-test-results
+          path: unit.xcresult
+          retention-days: 7
+
+  # The main journeys on screen. A failure shows red, but keep this out of the required checks
+  # until it has proved steady on GitHub's machines. The full screen-test suite takes about
+  # 20 minutes: run it in Xcode (Product > Test) before a release.
+  screen-tests:
+    name: Screen tests (main journeys)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Screen tests
+        run: >
+          xcodebuild test -project "$PROJECT" -scheme "Pantry Ping"
+          -destination "$DESTINATION" -parallel-testing-enabled NO
+          -only-testing:"Pantry PingUITests/LaunchBlockerFlowTests"
+          -only-testing:"Pantry PingUITests/PersistenceTests"
+          -only-testing:"Pantry PingUITests/InventoryFlowTests/testShoppingListItemMovesIntoThePurchaseFlow"
+          -only-testing:"Pantry PingUITests/PantryPingFlowTests/testFreezeMovesItemToFreezer"
+          -derivedDataPath build -resultBundlePath screen.xcresult CODE_SIGN_IDENTITY=-
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: screen-test-results
+          path: screen.xcresult
+          retention-days: 7

@@ -7,16 +7,24 @@ import SwiftUI
 import SwiftData
 
 // Things you plan to buy. Tapping "Buy" opens the purchase form; once the package is
-// saved, the item leaves the list.
+// saved, the item leaves the list in the same save.
 struct ShoppingListView: View {
     @Query(sort: \ShoppingItem.dateAdded) private var items: [ShoppingItem]
     @Query(sort: \Product.name) private var products: [Product]
     @Environment(\.modelContext) private var modelContext
 
     @State private var newItemName = ""
-    @State private var itemToBuy: ShoppingItem?
-    // Set when a purchase is saved; the item is removed once its sheet has closed.
-    @State private var boughtItem: ShoppingItem?
+    @FocusState private var isTyping: Bool
+    @State private var purchase: PlannedPurchase?
+
+    // What the purchase sheet needs, copied when Buy is tapped. Saving deletes the entry while
+    // the sheet is still closing, and reading a deleted SwiftData model can crash.
+    private struct PlannedPurchase: Identifiable {
+        let id = UUID()
+        let entry: ShoppingItem
+        let name: String
+        let product: Product?
+    }
 
     private var trimmedName: String {
         newItemName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -29,6 +37,7 @@ struct ShoppingListView: View {
                     HStack {
                         TextField("Add an item", text: $newItemName)
                             .textInputAutocapitalization(.words)
+                            .focused($isTyping)
                             .submitLabel(.done)
                             .onSubmit(addItem)
                         Button("Add", action: addItem)
@@ -54,7 +63,11 @@ struct ShoppingListView: View {
                                     }
                                 }
                                 Spacer()
-                                Button("Buy") { itemToBuy = item }
+                                Button("Buy") {
+                                    // Otherwise the keyboard returns after buying and covers the tabs.
+                                    isTyping = false
+                                    purchase = PlannedPurchase(entry: item, name: item.name, product: item.product)
+                                }
                                     .buttonStyle(.bordered)
                                     .accessibilityLabel("Buy \(item.name)")
                             }
@@ -73,17 +86,17 @@ struct ShoppingListView: View {
                     ContentUnavailableView(
                         "Your list is empty",
                         systemImage: "cart",
-                        description: Text("Add things you plan to buy, or use “Add to Shopping List” on any grocery.")
+                        description: Text("Add things you plan to buy, or use “Add to Shopping List” on any item.")
                     )
                     .offset(y: 60)
                 }
             }
-            .sheet(item: $itemToBuy, onDismiss: removeBoughtItem) { item in
+            .sheet(item: $purchase) { planned in
                 NavigationStack {
-                    if let product = item.product {
-                        BuyAgainView(product: product, showsCancel: true) { _ in markBought(item) }
+                    if let product = planned.product {
+                        BuyAgainView(product: product, showsCancel: true, shoppingEntry: planned.entry) { _ in purchase = nil }
                     } else {
-                        NewGroceryView(prefillName: item.name, showsCancel: true) { _ in markBought(item) }
+                        NewGroceryView(prefillName: planned.name, showsCancel: true, shoppingEntry: planned.entry) { _ in purchase = nil }
                     }
                 }
             }
@@ -98,17 +111,5 @@ struct ShoppingListView: View {
             modelContext.insert(ShoppingItem(name: match?.name ?? trimmedName, product: match))
         }
         newItemName = ""
-    }
-
-    private func markBought(_ item: ShoppingItem) {
-        boughtItem = item
-        itemToBuy = nil
-    }
-
-    private func removeBoughtItem() {
-        if let boughtItem {
-            withAnimation { modelContext.delete(boughtItem) }
-            self.boughtItem = nil
-        }
     }
 }

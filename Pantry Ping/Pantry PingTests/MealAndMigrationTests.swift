@@ -14,7 +14,7 @@ struct PreparedMealTests {
 
     init() throws {
         let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV3.self),
+            for: Schema(versionedSchema: CurrentSchema.self),
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         context = ModelContext(container)
@@ -136,7 +136,7 @@ struct QAFixTests {
 
     init() throws {
         let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV3.self),
+            for: Schema(versionedSchema: CurrentSchema.self),
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         context = ModelContext(container)
@@ -242,7 +242,7 @@ struct MigrationTests {
         }
 
         // 2. Open it with the current schema and migration plan.
-        let v2 = try ModelContainer(for: Schema(versionedSchema: SchemaV3.self),
+        let v2 = try ModelContainer(for: Schema(versionedSchema: CurrentSchema.self),
                                     migrationPlan: PantryPingMigrationPlan.self,
                                     configurations: ModelConfiguration(url: url))
         let context = ModelContext(v2)
@@ -260,6 +260,8 @@ struct MigrationTests {
         // Existing dates and statuses are untouched.
         #expect(items.first { $0.name == "Milk" }?.expirationDate != nil)
         #expect(items.first { $0.name == "milk" }?.status == .used)
+        // V4: every upgraded package keeps a known purchase date.
+        #expect(items.allSatisfy { $0.purchaseDateKnown && $0.knownPurchaseDate != nil })
     }
 }
 
@@ -275,7 +277,7 @@ struct DatabaseRecoveryTests {
         let original = Data("this is not a database".utf8)
         try original.write(to: url)
 
-        let container = DatabaseLoader.openOrRecover(schema: Schema(versionedSchema: SchemaV3.self),
+        let container = DatabaseLoader.openOrRecover(schema: Schema(versionedSchema: CurrentSchema.self),
                                                      configuration: ModelConfiguration(url: url))
         // The temporary database works...
         let context = ModelContext(container)
@@ -286,7 +288,7 @@ struct DatabaseRecoveryTests {
         #expect(DatabaseLoader.failedStoreURL == url)
 
         // Only an explicit "Start Fresh" sets it aside — renamed, never deleted.
-        let backup = try #require(DatabaseLoader.moveAsideForFreshStart())
+        let backup = try DatabaseLoader.moveAsideForFreshStart()
         #expect(!FileManager.default.fileExists(atPath: url.path))
         #expect(try Data(contentsOf: folder.appending(path: backup)) == original)
     }
@@ -295,7 +297,7 @@ struct DatabaseRecoveryTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        _ = DatabaseLoader.openOrRecover(schema: Schema(versionedSchema: SchemaV3.self),
+        _ = DatabaseLoader.openOrRecover(schema: Schema(versionedSchema: CurrentSchema.self),
                                          configuration: ModelConfiguration(url: folder.appending(path: "ok.store")))
         #expect(DatabaseLoader.failedStoreURL == nil)
     }
@@ -324,12 +326,24 @@ struct MigrationV2Tests {
             box.startingAmountMilli = 310_000
             box.remainingAmountMilli = 279_000
             box.price = Decimal(string: "4.99")
+            let ate = SchemaV2.UsageEntry(date: .now, reason: .ate, amountMilli: 31_000, unit: .gram,
+                                          itemName: "Granola", nutrition: NutritionFacts(calories: 130))
+            ate.package = box
+            let meal = SchemaV2.PreparedMeal(name: "Bowls")
+            meal.totalPortions = 2
+            meal.startingAmountMilli = 2000
+            meal.remainingAmountMilli = 2000
+            let ingredient = SchemaV2.MealIngredient(name: "Granola", amountMilli: 50_000, unit: .gram,
+                                                     fromInventory: true, nutrition: .empty)
+            ingredient.meal = meal
             context.insert(granola)
             context.insert(box)
+            context.insert(meal)
+            context.insert(SchemaV2.ShoppingItem(name: "Granola", product: granola))
             try context.save()
         }
 
-        let current = try ModelContainer(for: Schema(versionedSchema: SchemaV3.self),
+        let current = try ModelContainer(for: Schema(versionedSchema: CurrentSchema.self),
                                          migrationPlan: PantryPingMigrationPlan.self,
                                          configurations: ModelConfiguration(url: url))
         let context = ModelContext(current)
@@ -338,8 +352,17 @@ struct MigrationV2Tests {
         #expect(product.calories == 260)
         #expect(product.barcode == nil)
         #expect(product.nutritionSource == nil)
-        #expect(box.remainingText == "279 g · 4.5 servings")
+        // Shown with the phone's own decimal separator.
+        #expect(box.remainingText == "279 g · \(4.5.formatted()) servings")
         #expect(box.price == Decimal(string: "4.99"))
         #expect(box.product === product)
+        // V4 fields arrive with safe defaults; nothing else is lost along the way.
+        #expect(box.purchaseDateKnown)
+        let entries = try context.fetch(FetchDescriptor<UsageEntry>())
+        #expect(entries.count == 1 && entries.allSatisfy { !$0.isEstimate && $0.package === box })
+        let meal = try #require(try context.fetch(FetchDescriptor<PreparedMeal>()).first)
+        #expect(meal.remainingText == "2 portions")
+        #expect(meal.ingredients?.first?.isLockedForCorrection == true)
+        #expect(try context.fetch(FetchDescriptor<ShoppingItem>()).first?.product === product)
     }
 }

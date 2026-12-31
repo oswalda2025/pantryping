@@ -11,12 +11,14 @@ final class PersistenceTests: PantryPingUITestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-uiTestingDiskStore", "-resetStore", "-remindersEnabled", "NO", "-hasCompletedOnboarding", "YES"]
+        // "-seedSamples" fills the test database itself; the sample kitchen is never saved.
+        app.launchArguments = ["-uiTestingDiskStore", "-resetStore", "-seedSamples", "-remindersEnabled", "NO", "-hasCompletedOnboarding", "YES",
+                               "-appMode", "fitness"]
         app.launch()
     }
 
     func testChangesSurviveAnAppRestart() {
-        loadSamples()
+        XCTAssertTrue(row("Strawberries").waitForExistence(timeout: 15))
 
         // Use 31 g more granola (samples start at 279 g after 31 g eaten today).
         search("Granola")
@@ -34,7 +36,8 @@ final class PersistenceTests: PantryPingUITestCase {
         app.terminate()
 
         // Relaunch WITHOUT resetting the database.
-        app.launchArguments = ["-uiTestingDiskStore", "-remindersEnabled", "NO", "-hasCompletedOnboarding", "YES"]
+        app.launchArguments = ["-uiTestingDiskStore", "-remindersEnabled", "NO", "-hasCompletedOnboarding", "YES",
+                               "-appMode", "fitness"]
         app.launch()
         XCTAssertTrue(row("Milk").waitForExistence(timeout: 15), "Sample data should still be there")
         search("Granola")

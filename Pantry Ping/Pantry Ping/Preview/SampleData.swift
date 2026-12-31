@@ -8,18 +8,23 @@ import SwiftData
 
 // Demo data covering every urgency level, food states, a part-used package with nutrition,
 // a prepared meal, and a shopping list. Used by SwiftUI previews and the
-// "Try Sample Groceries" button, so the app can be explored without typing.
+// "Try Sample Items" button, so the app can be explored without typing.
 enum SampleData {
-    // A throwaway in-memory database for #Preview canvases. `isStoredInMemoryOnly`
-    // means nothing is written to disk.
+    // A new throwaway database filled with samples. `isStoredInMemoryOnly` means nothing is
+    // written to disk.
+    static func makeContainer(now: Date = .now) throws -> ModelContainer {
+        let container = try ModelContainer(
+            for: Schema(versionedSchema: CurrentSchema.self),
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        insertSampleGroceries(into: container.mainContext, now: now)
+        return container
+    }
+
+    // For #Preview canvases.
     static let previewContainer: ModelContainer = {
         do {
-            let container = try ModelContainer(
-                for: Schema(versionedSchema: SchemaV3.self),
-                configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-            )
-            insertSampleGroceries(into: container.mainContext)
-            return container
+            return try makeContainer()
         } catch {
             fatalError("Could not create preview container: \(error)")
         }

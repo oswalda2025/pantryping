@@ -14,8 +14,10 @@ struct HomeView: View {
     @Query(filter: #Predicate<GroceryItem> { $0.statusRaw == "active" })
     private var groceries: [GroceryItem]
 
-    @Environment(\.modelContext) private var modelContext
     @Environment(\.now) private var now
+    // Missing only in previews.
+    @Environment(SampleKitchen.self) private var sampleKitchen: SampleKitchen?
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     // nil means "All locations".
     @State private var locationFilter: StorageLocation?
@@ -26,10 +28,19 @@ struct HomeView: View {
     // Setting one of these to an item presents a sheet for it.
     @State private var itemToRedate: GroceryItem?
     @State private var itemToUse: GroceryItem?
+    // Waiting for the "Did you eat the rest?" answer (Fitness Mode).
+    @State private var itemToFinish: GroceryItem?
+    // What just left the kitchen, for the Undo banner.
+    @State private var undoNotice: ResolvedNotice?
 
     var body: some View {
+        // How many packages of each product are in the kitchen. Asking each product instead would
+        // read every package of it ever bought from the database, one at a time.
+        // Not keyed by the database ID, which changes the first time a product is saved.
+        let packageCounts = Dictionary(groceries.compactMap(\.product).map { (ObjectIdentifier($0), 1) },
+                                       uniquingKeysWith: +)
         // NavigationStack enables pushing to a detail screen and shows the title bar.
-        NavigationStack {
+        return NavigationStack {
             List {
                 if !groceries.isEmpty {
                     PantrySummary(groceries: groceries, now: now)
@@ -47,20 +58,22 @@ struct HomeView: View {
                     Section(section.title) {
                         ForEach(section.items) { item in
                             NavigationLink(value: item) {
-                                GroceryRow(item: item)
+                                GroceryRow(item: item, hasOtherPackages: item.product.map {
+                                    packageCounts[ObjectIdentifier($0), default: 0] > 1
+                                } ?? false)
                             }
                             .swipeActions(edge: .leading) {
                                 Button("Use Some", systemImage: "minus.circle") {
                                     itemToUse = item
                                 }
                                 .tint(.blue)
-                                Button("Finished", systemImage: "checkmark") {
+                                Button("Used Up", systemImage: "checkmark") {
                                     resolve(item, as: .used)
                                 }
                                 .tint(.green)
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button("Threw Away", systemImage: "trash") {
+                                Button("Thrown Away", systemImage: "trash") {
                                     resolve(item, as: .discarded)
                                 }
                                 .tint(.red)
@@ -77,23 +90,33 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Pantry Ping")
-            .searchable(text: $searchText, prompt: "Search groceries")
+            .searchable(text: $searchText, prompt: "Search your kitchen")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Menu("More", systemImage: "ellipsis.circle") {
-                        Button("Saved Products", systemImage: "square.grid.2x2") { isShowingProducts = true }
-                        Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
-                    }
+                    Button("Saved Products", systemImage: "square.grid.2x2") { isShowingProducts = true }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Add Grocery", systemImage: "plus") {
-                        isShowingAddForm = true
-                    }
+                // Settings is one obvious tap away. Adding an item is the big button below.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
                 }
             }
             // Tells the NavigationStack which screen to show for a tapped GroceryItem.
             .navigationDestination(for: GroceryItem.self) { item in
-                GroceryDetailView(item: item)
+                GroceryDetailView(item: item) { notice in
+                    withAnimation { undoNotice = notice }
+                }
+            }
+            .usedUpQuestion(for: $itemToFinish) { notice in
+                withAnimation { undoNotice = notice }
+            }
+            // The banner sits above the Add button: it's attached to the list, whose safe
+            // area the button's inset below shrinks.
+            .undoBanner($undoNotice)
+            // The primary action, centered at the bottom. As a safe-area inset (not an
+            // overlay) the list can scroll its last row clear of it.
+            .safeAreaInset(edge: .bottom) {
+                AddItemButton { isShowingAddForm = true }
+                    .padding(.bottom, 8)
             }
             .sheet(isPresented: $isShowingAddForm) {
                 AddGroceryView()
@@ -127,7 +150,7 @@ struct HomeView: View {
             now: now
         )
         let groups: [(title: String, statuses: [ExpirationStatus])] = [
-            ("Expired", [.expired]),
+            ("Past Date", [.expired]),
             ("Needs Attention", [.urgent]),
             ("Use Soon", [.useSoon]),
             ("Your Food", [.fresh, .noDate]),
@@ -163,15 +186,14 @@ struct HomeView: View {
             ContentUnavailableView {
                 Label("Your kitchen is empty", systemImage: "refrigerator")
             } description: {
-                Text("Add what you bought and Pantry Ping will tell you what to use first.")
+                // The big + button below is the way to add; one button, not two.
+                Text("Tap + to add what you bought, and Pantry Ping will tell you what to use first.")
             } actions: {
-                Button("Add Grocery") { isShowingAddForm = true }
-                    .buttonStyle(.borderedProminent)
-                Button("Try Sample Groceries") {
-                    SampleData.insertSampleGroceries(into: modelContext, now: now)
+                Button("Try Sample Items") {
+                    sampleKitchen?.enter(now: now)
                 }
             }
-        } else if sections.isEmpty {
+        } else if !groceries.contains(where: matchesFilters) {
             if searchText.isEmpty {
                 ContentUnavailableView(
                     "Nothing in the \(locationFilter?.displayName ?? "kitchen")",
@@ -187,12 +209,17 @@ struct HomeView: View {
     // MARK: - Actions
 
     private func resolve(_ item: GroceryItem, as status: ItemStatus) {
+        if status == .used && UsedUpFlow.asksAboutTheRest(item, mode: mode) {
+            itemToFinish = item
+            return
+        }
         withAnimation {
             if status == .used {
                 item.finish()
             } else {
                 item.throwAway()
             }
+            undoNotice = ResolvedNotice(item: item)
         }
     }
 }
@@ -240,7 +267,7 @@ private struct PantrySummary: View {
         case (_, 0):
             return "\(expired) \(expired == 1 ? "item is" : "items are") past \(expired == 1 ? "its" : "their") date."
         default:
-            // Matches the section names below: "Needs Attention" and "Expired".
+            // Matches the section names below: "Needs Attention" and "Past Date".
             return "\(urgent) \(urgent == 1 ? "needs" : "need") attention · \(expired) past date."
         }
     }

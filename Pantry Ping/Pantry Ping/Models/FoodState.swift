@@ -96,8 +96,13 @@ enum FoodState: String, CaseIterable, Identifiable {
         }
     }
 
-    // For a package date that has passed: many printed dates are about quality.
-    static let expiredGuidance = "This date has passed. Many package dates are about quality rather than safety, so check how it looks and smells — when in doubt, throw it out."
+    // For a package date that has passed: many printed dates are about quality. Never suggest
+    // that food is safe because it looks and smells fine (FDA: food can make you very sick even
+    // when it doesn't look, smell, or taste spoiled). Infant formula is FDA's exception.
+    static let expiredGuidance = "This date has passed. Many package dates are about quality, not safety, but food can look and smell fine and still make you sick. Throw it out if it shows signs of spoilage or you're in doubt. Infant formula should never be used past its use-by date."
+
+    // For food in the freezer: its date is about quality.
+    static let expiredFrozenGuidance = "This date has passed. Food kept frozen at 0°F (−18°C) the whole time stays safe, but its quality may have dropped."
 
     // For leftovers, thawed food, or a passed suggested date, "look and smell" is wrong advice:
     // the bacteria that make people sick usually can't be seen or smelled.

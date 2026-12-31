@@ -5,22 +5,24 @@
 
 import SwiftUI
 
-// Shown on first launch: welcome → your name → who it's for.
-// Everything is saved on this device only; there's no account or password.
+// Shown on first launch: welcome → your name → who it's for → Casual or Fitness.
+// Everything is saved on this iPhone; there's no account or password.
 struct OnboardingView: View {
     // @AppStorage reads and writes a value in UserDefaults, and redraws when it changes.
     @AppStorage(ProfileKeys.name) private var savedName = ""
     @AppStorage(ProfileKeys.householdType) private var savedHousehold = ""
     @AppStorage(ProfileKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
+    @AppStorage(AppMode.storageKey) private var savedMode = AppMode.defaultForExistingInstalls
 
     // An enum for the steps keeps the flow in one obvious order.
     private enum Step {
-        case welcome, name, household
+        case welcome, name, household, mode
     }
 
     @State private var step = Step.welcome
     @State private var name = ""
     @State private var household: HouseholdType?
+    @State private var mode: AppMode?
     @FocusState private var isNameFocused: Bool
 
     var body: some View {
@@ -29,6 +31,7 @@ struct OnboardingView: View {
             case .welcome: welcome
             case .name: nameStep
             case .household: householdStep
+            case .mode: modeStep
             }
         }
         .padding(24)
@@ -41,7 +44,23 @@ struct OnboardingView: View {
 
     private var welcome: some View {
         VStack(spacing: 20) {
-            Spacer()
+            // At the largest text sizes the welcome text doesn't fit, so it scrolls;
+            // the button stays pinned below.
+            ScrollView {
+                welcomeText
+                    .frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(.center)
+            Label("No account needed. Your food list is saved on this iPhone.", systemImage: "lock.fill")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            primaryButton("Get Started") { step = .name }
+        }
+    }
+
+    private var welcomeText: some View {
+        VStack(spacing: 20) {
             Image(systemName: "refrigerator.fill")
                 .font(.system(size: 56))
                 .foregroundStyle(.white)
@@ -55,31 +74,31 @@ struct OnboardingView: View {
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Spacer()
-            Label("Your data stays on this iPhone. No account needed.", systemImage: "lock.fill")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            primaryButton("Get Started") { step = .name }
         }
+        .padding(.vertical, 40)
     }
 
     private var nameStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            backButton { step = .welcome }
-            Text("What should we call you?")
-                .font(.largeTitle.bold())
-            TextField("Your name", text: $name)
-                .textContentType(.givenName)
-                .textInputAutocapitalization(.words)
-                .submitLabel(.next)
-                .onSubmit { step = .household }
-                .focused($isNameFocused)
-                .padding()
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-            Text("Used to greet you. You can change it later in Settings.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Spacer()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    backButton { step = .welcome }
+                    Text("What should we call you?")
+                        .font(.largeTitle.bold())
+                    TextField("Your name", text: $name)
+                        .textContentType(.givenName)
+                        .textInputAutocapitalization(.words)
+                        .submitLabel(.next)
+                        .onSubmit { step = .household }
+                        .focused($isNameFocused)
+                        .padding()
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                    Text("Used to greet you. You can change it later in Settings.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
             primaryButton(trimmedName.isEmpty ? "Skip" : "Continue") { step = .household }
         }
         .onAppear { isNameFocused = true }
@@ -92,8 +111,31 @@ struct OnboardingView: View {
                 householdChoices
             }
             .scrollBounceBehavior(.basedOnSize)
-            primaryButton("Start Using Pantry Ping", action: finish)
+            primaryButton("Continue") { step = .mode }
                 .disabled(household == nil)
+        }
+    }
+
+    private var modeStep: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    backButton { step = .household }
+                    Text("How much detail?")
+                        .font(.largeTitle.bold())
+                    Text("Both track the same kitchen. You can switch any time in Settings, and nothing is lost.")
+                        .foregroundStyle(.secondary)
+                    ForEach(AppMode.allCases) { option in
+                        choiceCard(title: option.title, subtitle: option.subtitle, systemImage: option.systemImage,
+                                   isSelected: mode == option) {
+                            withAnimation { mode = option }
+                        }
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            primaryButton("Start Using Pantry Ping", action: finish)
+                .disabled(mode == nil)
         }
     }
 
@@ -102,11 +144,14 @@ struct OnboardingView: View {
             backButton { step = .name }
             Text("Who's Pantry Ping for?")
                 .font(.largeTitle.bold())
-            Text("This tailors tips to you. Every feature works for everyone.")
+            Text("Here are a few tips to get you started. Every feature works for everyone.")
                 .foregroundStyle(.secondary)
 
             ForEach(HouseholdType.allCases) { option in
-                householdCard(option)
+                choiceCard(title: option.title, subtitle: option.subtitle, systemImage: option.systemImage,
+                           isSelected: household == option) {
+                    withAnimation { household = option }
+                }
             }
 
             if let household {
@@ -125,23 +170,21 @@ struct OnboardingView: View {
 
     // MARK: - Pieces
 
-    private func householdCard(_ option: HouseholdType) -> some View {
-        let isSelected = household == option
-        return Button {
-            withAnimation { household = option }
-        } label: {
+    private func choiceCard(title: String, subtitle: String, systemImage: String, isSelected: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 14) {
-                Image(systemName: option.systemImage)
+                Image(systemName: systemImage)
                     .font(.title2)
                     .foregroundStyle(isSelected ? .white : Color.accentColor)
                     .frame(width: 48, height: 48)
                     .background(isSelected ? Color.accentColor : Color.accentColor.opacity(0.12),
                                 in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(option.title)
+                    Text(title)
                         .font(.headline)
                         .foregroundStyle(.primary)
-                    Text(option.subtitle)
+                    Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
@@ -188,9 +231,12 @@ struct OnboardingView: View {
     }
 
     private func finish() {
-        guard let household else { return }
+        guard let household, let mode else { return }
         savedName = trimmedName
         savedHousehold = household.rawValue
+        savedMode = mode
+        // iOS keeps Keychain items when an app is deleted, so a key from an earlier install goes now.
+        USDAKeyStore.shared.save("")
         // Setting this last closes the onboarding screen.
         hasCompletedOnboarding = true
     }

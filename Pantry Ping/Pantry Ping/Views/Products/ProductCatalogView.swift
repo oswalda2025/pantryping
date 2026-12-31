@@ -62,7 +62,7 @@ struct ProductCatalogView: View {
                     ContentUnavailableView(
                         "No saved products yet",
                         systemImage: "square.grid.2x2",
-                        description: Text("Products are saved the first time you add a grocery, so buying again is quick.")
+                        description: Text("Products are saved the first time you add an item, so buying again is quick.")
                     )
                 }
             }
@@ -78,6 +78,7 @@ struct ProductCatalogView: View {
 // One product: photo, serving, nutrition, and every package bought of it.
 struct ProductDetailView: View {
     let product: Product
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -118,19 +119,25 @@ struct ProductDetailView: View {
                 }
             }
 
-            Section {
-                LabeledContent("Calories", value: NutritionFormat.calories(product.calories))
-                LabeledContent("Carbohydrates", value: NutritionFormat.grams(product.carbs))
-                LabeledContent("Protein", value: NutritionFormat.grams(product.protein))
-                LabeledContent("Fat", value: NutritionFormat.grams(product.fat))
-                if let barcode = product.barcode {
-                    LabeledContent("Barcode", value: barcode)
+            if mode.showsNutrition {
+                Section {
+                    LabeledContent("Calories", value: NutritionFormat.calories(product.calories))
+                    LabeledContent("Carbohydrates", value: NutritionFormat.grams(product.carbs))
+                    LabeledContent("Protein", value: NutritionFormat.grams(product.protein))
+                    LabeledContent("Fat", value: NutritionFormat.grams(product.fat))
+                    if let barcode = product.barcode {
+                        LabeledContent("Barcode", value: barcode)
+                    }
+                } header: {
+                    Text("Nutrition per serving")
+                } footer: {
+                    if let source = product.nutritionSource {
+                        Text(source == .entered ? "Entered by you." : "From \(source.displayName) — check against your package.")
+                    }
                 }
-            } header: {
-                Text("Nutrition per serving")
-            } footer: {
-                if let source = product.nutritionSource {
-                    Text(source == .entered ? "Entered by you." : "From \(source.displayName) — check against your package.")
+            } else if let barcode = product.barcode {
+                Section {
+                    LabeledContent("Barcode", value: barcode)
                 }
             }
 
@@ -157,7 +164,7 @@ struct ProductDetailView: View {
             }
 
             if !pastPackages.isEmpty {
-                Section("Past Packages") {
+                Section("History") {
                     ForEach(pastPackages) { package in
                         NavigationLink {
                             GroceryDetailView(item: package)
@@ -171,7 +178,7 @@ struct ProductDetailView: View {
             Section {
                 Button("Delete Product", role: .destructive) { isConfirmingDelete = true }
             } footer: {
-                Text("Packages you've bought stay in your kitchen and history.")
+                Text("Items you've bought stay in your kitchen and History.")
             }
         }
         .navigationTitle(product.name)
@@ -188,19 +195,25 @@ struct ProductDetailView: View {
             EditProductView(product: product)
         }
         .onDisappear {
-            if deleteWhenClosed { modelContext.delete(product) }
+            if deleteWhenClosed {
+                // Packages stay; their amounts are first pinned to g/ml so they still make sense.
+                product.pinServingPackagesToMeasuredUnits()
+                modelContext.delete(product)
+            }
         }
         .confirmationDialog("Delete \(product.name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 deleteWhenClosed = true
                 dismiss()
             }
+        } message: {
+            Text("Items you've bought stay in your kitchen and History with their amounts, but future uses of them won't have nutrition or serving conversions.")
         }
     }
 
     private func packageRow(_ package: GroceryItem) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Bought \(package.purchaseDate.formatted(date: .abbreviated, time: .omitted))")
+            Text(package.purchaseLabel)
             Text(package.status == .active
                  ? "\(package.remainingText) left · \(package.freshnessText(now: now))"
                  : package.status.displayName)
@@ -210,8 +223,8 @@ struct ProductDetailView: View {
     }
 }
 
-// Adding to the shopping list from several screens goes through one place,
-// so duplicates are handled the same way everywhere.
+// Adding a saved product to the shopping list from several screens goes through one place, so it's
+// never listed twice. (Names typed on the Shopping tab are added as they are.)
 enum ShoppingList {
     @discardableResult
     static func add(_ product: Product, in context: ModelContext) -> String {

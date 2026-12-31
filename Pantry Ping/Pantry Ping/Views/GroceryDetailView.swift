@@ -6,16 +6,46 @@
 import SwiftUI
 import SwiftData
 
+// What the "undo this use" question says. A package can't hold more than its size, so if that
+// was corrected since, less than the full amount (or nothing) goes back — and it says so.
+struct UndoUseQuestion {
+    let title: String
+    let message: String
+
+    // `returning` is how much really goes back.
+    init(_ usage: UsageEntry, in item: GroceryItem, returning milli: Int) {
+        let isMealPrep = usage.reason == .mealPrep
+        let ending = isMealPrep ? "The meal it was used in keeps its ingredient list." : "The entry is removed."
+        // A few thousandths less is only rounding, and would read as "Only 90.7 g of the 90.7 g".
+        if milli >= usage.amountMilli || (milli > 0 && usage.amountMilli - milli <= 5) {
+            title = "Put \(usage.amountText) back?"
+            message = isMealPrep ? "The amount goes back into this item. \(ending)"
+                                 : "The amount goes back into this item and the entry is removed."
+        } else if milli > 0 {
+            title = "Put \(item.amountText(milli: milli)) back?"
+            message = "Only \(item.amountText(milli: milli)) of the \(usage.amountText) goes back, because the package size is \(item.startingText). \(ending)"
+        } else {
+            title = "Remove this use?"
+            message = usage.unit == item.quantityUnit
+                ? "Nothing goes back, because this item already has all its package size allows (\(item.startingText)). \(ending)"
+                : "Nothing goes back, because this item is now measured in a different unit. \(ending)"
+        }
+    }
+}
+
 // Everything about one purchased package, plus the actions that change it:
-// Use Some, Finished, Threw Away, food-state changes, Buy Again, edit, and delete.
+// Use Some, Correct Amount, Used Up, Thrown Away, food-state changes, Buy Again, edit, and delete.
 struct GroceryDetailView: View {
     // SwiftData models are observable: when a property of `item` changes,
     // this view redraws automatically — no @State needed.
     let item: GroceryItem
+    // Called after Used Up or Thrown Away, so the Kitchen can offer an Undo banner.
+    var onResolved: ((ResolvedNotice) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(\.now) private var now
+    @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     @State private var sheet: DetailSheet?
     @State private var isConfirmingDelete = false
@@ -24,15 +54,19 @@ struct GroceryDetailView: View {
     @State private var shoppingListMessage: String?
     // A use-up the user asked to undo, waiting for confirmation.
     @State private var usageToUndo: UsageEntry?
+    // Waiting for the "Did you eat the rest?" answer (Fitness Mode).
+    @State private var itemToFinish: GroceryItem?
 
     // Every sheet this screen can show. One enum means two sheets can't collide.
     private enum DetailSheet: Identifiable {
-        case editPackage, editProduct, useSome, buyAgain, updateDate
+        case editPackage, editProduct, useSome, correctAmount, updateDate
+        case buyAgain(Product)
         case stateChange(FoodState)
 
         var id: String {
             switch self {
             case .stateChange(let state): "state-\(state.rawValue)"
+            case .buyAgain: "buyAgain"
             default: "\(self)"
             }
         }
@@ -42,7 +76,7 @@ struct GroceryDetailView: View {
         // The item may have been deleted elsewhere (e.g. from another tab) while this
         // screen was still open. Reading a deleted SwiftData model can crash, so check first.
         if item.isDeleted || item.modelContext == nil {
-            ContentUnavailableView("Grocery deleted", systemImage: "trash")
+            ContentUnavailableView("Item deleted", systemImage: "trash")
         } else {
             details
         }
@@ -67,11 +101,11 @@ struct GroceryDetailView: View {
             historySection
 
             Section {
-                Button("Delete Grocery", role: .destructive) {
+                Button("Delete Item", role: .destructive) {
                     isConfirmingDelete = true
                 }
             } footer: {
-                Text("Deleting removes it completely. To keep your history, use Finished or Threw Away instead.")
+                Text("Deleting removes it completely. To keep your history, use Used Up or Thrown Away instead.")
             }
         }
         .navigationTitle(item.displayName)
@@ -82,10 +116,18 @@ struct GroceryDetailView: View {
         .sheet(item: $sheet) { sheet in
             sheetContent(sheet)
         }
+        .usedUpQuestion(for: $itemToFinish) { notice in
+            onResolved?(notice)
+            dismiss()
+        }
         .confirmationDialog("Delete \(item.displayName)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 deleteWhenClosed = true
                 dismiss()
+            }
+        } message: {
+            if (item.usageEntries ?? []).contains(where: { $0.mealIngredient != nil }) {
+                Text("Meals made with it keep their ingredient list, but those amounts can no longer be corrected.")
             }
         }
         .onDisappear {
@@ -106,11 +148,11 @@ struct GroceryDetailView: View {
             }
         case .useSome:
             UseSomeSheet(package: item)
-        case .buyAgain:
+        case .correctAmount:
+            CorrectAmountSheet(item: item)
+        case .buyAgain(let product):
             NavigationStack {
-                if let product = item.product {
-                    BuyAgainView(product: product, showsCancel: true) { _ in self.sheet = nil }
-                }
+                BuyAgainView(product: product, showsCancel: true) { _ in self.sheet = nil }
             }
         case .updateDate:
             UseByDateSheet(item: item, newState: nil)
@@ -183,18 +225,27 @@ struct GroceryDetailView: View {
             Button("Use Some", systemImage: "minus.circle") {
                 sheet = .useSome
             }
-            Button("Finished", systemImage: "checkmark.circle") {
-                item.finish()
-                dismiss()
+            Button("Correct Amount", systemImage: "slider.horizontal.3") {
+                sheet = .correctAmount
+            }
+            Button("Used Up", systemImage: "checkmark.circle") {
+                if UsedUpFlow.asksAboutTheRest(item, mode: mode) {
+                    itemToFinish = item
+                } else {
+                    item.finish()
+                    onResolved?(ResolvedNotice(item: item))
+                    dismiss()
+                }
             }
             .tint(.green)
-            Button("Threw Away", systemImage: "trash") {
+            Button("Thrown Away", systemImage: "trash") {
                 item.throwAway()
+                onResolved?(ResolvedNotice(item: item))
                 dismiss()
             }
             .tint(.red)
         } footer: {
-            Text("Finished and thrown-away items leave your kitchen and stop reminders, but stay in History.")
+            Text("Use Some records food you ate or cooked with. Correct Amount fixes Pantry Ping's number without logging anything. Used-up and thrown-away items leave your kitchen and stop reminders, but stay in History.")
         }
     }
 
@@ -234,18 +285,16 @@ struct GroceryDetailView: View {
                 if let serving = product.servingDescription {
                     LabeledContent("Serving", value: serving)
                 }
-                if !product.nutrition.isEmpty {
+                if mode.showsNutrition && !product.nutrition.isEmpty {
                     LabeledContent("Calories", value: NutritionFormat.calories(product.calories))
                     LabeledContent("Carbohydrates", value: NutritionFormat.grams(product.carbs))
                     LabeledContent("Protein", value: NutritionFormat.grams(product.protein))
                     LabeledContent("Fat", value: NutritionFormat.grams(product.fat))
                 }
-                Button("Edit Product", systemImage: "pencil") { sheet = .editProduct }
+                Button("Edit Saved Product", systemImage: "pencil") { sheet = .editProduct }
             }
             Button("Buy Again", systemImage: "arrow.clockwise") {
-                // Make sure a product exists before the sheet appears (older items may lack one).
-                _ = ensureProduct()
-                sheet = .buyAgain
+                sheet = .buyAgain(Product.saved(for: item, in: modelContext))
             }
             Button("Add to Shopping List", systemImage: "cart.badge.plus", action: addToShoppingList)
             if let shoppingListMessage {
@@ -254,9 +303,9 @@ struct GroceryDetailView: View {
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text(item.product?.nutrition.isEmpty == false ? "Product · per serving" : "Product")
+            Text(mode.showsNutrition && item.product?.nutrition.isEmpty == false ? "Saved Product · per serving" : "Saved Product")
         } footer: {
-            if let source = item.product?.nutritionSource, source != .entered {
+            if mode.showsNutrition, let source = item.product?.nutritionSource, source != .entered {
                 Text("Nutrition from \(source.displayName) — check against your package.")
             }
         }
@@ -285,7 +334,12 @@ struct GroceryDetailView: View {
             if item.originalExpirationDate != item.expirationDate {
                 dateRow("Original date", item.originalExpirationDate, fallback: "None")
             }
-            dateRow("Purchased", item.purchaseDate)
+            if let bought = item.knownPurchaseDate {
+                dateRow("Purchased", bought)
+            } else {
+                LabeledContent("Purchased", value: "Not entered")
+                dateRow("Added", item.dateAdded)
+            }
             dateRow("Opened", item.dateOpened)
             dateRow("Cooked", item.dateCooked)
             dateRow("Frozen", item.dateFrozen)
@@ -334,7 +388,7 @@ struct GroceryDetailView: View {
             }
         }
         .confirmationDialog(
-            "Put \(usageToUndo?.amountText ?? "it") back?",
+            usageToUndo.map { undoQuestion($0).title } ?? "",
             isPresented: Binding(get: { usageToUndo != nil }, set: { if !$0 { usageToUndo = nil } }),
             titleVisibility: .visible,
             presenting: usageToUndo
@@ -343,10 +397,13 @@ struct GroceryDetailView: View {
                 withAnimation { usage.undo(in: modelContext) }
             }
         } message: { usage in
-            Text(usage.reason == .mealPrep
-                 ? "The amount goes back into this package. The meal it was used in keeps its ingredient list."
-                 : "The amount goes back into this package and the entry is removed.")
+            Text(undoQuestion(usage).message)
         }
+    }
+
+    // The one place that says how much an undo puts back.
+    private func undoQuestion(_ usage: UsageEntry) -> UndoUseQuestion {
+        UndoUseQuestion(usage, in: item, returning: item.undoReturnMilli(for: usage))
     }
 
     private struct TimelineEntry: Identifiable {
@@ -367,7 +424,8 @@ struct GroceryDetailView: View {
         }
         let uses = (item.usageEntries ?? []).map { entry in
             TimelineEntry(id: entry.persistentModelID, date: entry.date, systemImage: entry.reason.systemImage,
-                          title: "Used \(entry.amountText)", detail: entry.reason.displayName, usage: entry)
+                          title: "\(entry.reason.displayName): \(entry.isEstimate ? "about " : "")\(entry.amountText)",
+                          detail: entry.isEstimate ? "Estimate" : "", usage: entry)
         }
         return (events + uses).sorted { $0.date > $1.date }
     }
@@ -392,17 +450,8 @@ struct GroceryDetailView: View {
 
     // MARK: - Actions
 
-    // Older items may not have a saved product yet; create one so Buy Again works.
-    private func ensureProduct() -> Product {
-        if let product = item.product { return product }
-        let product = Product(name: item.name, category: item.category)
-        modelContext.insert(product)
-        item.product = product
-        return product
-    }
-
     private func addToShoppingList() {
-        shoppingListMessage = ShoppingList.add(ensureProduct(), in: modelContext)
+        shoppingListMessage = ShoppingList.add(Product.saved(for: item, in: modelContext), in: modelContext)
     }
 }
 

@@ -14,7 +14,8 @@ class PantryPingUITestCase: XCTestCase {
         app = XCUIApplication()
         // Empty in-memory database, reminders off so no permission alert interrupts,
         // and onboarding treated as done (OnboardingTests covers it separately).
-        app.launchArguments = ["-uiTesting", "-remindersEnabled", "NO", "-hasCompletedOnboarding", "YES"]
+        // Fitness Mode by default, so a mode left over from another test can't leak in.
+        app.launchArguments = ["-uiTesting", "-remindersEnabled", "NO", "-hasCompletedOnboarding", "YES", "-appMode", "fitness"]
         app.launch()
     }
 
@@ -48,6 +49,15 @@ class PantryPingUITestCase: XCTestCase {
         }
     }
 
+    // The same, but back up toward the top. One swipe isn't always enough.
+    func scrollUpTo(_ element: XCUIElement, maxSwipes: Int = 8) {
+        var swipes = 0
+        while !(element.exists && element.isHittable) && swipes < maxSwipes {
+            app.swipeDown()
+            swipes += 1
+        }
+    }
+
     // Types into a field after making sure THIS field has keyboard focus (a keyboard
     // already open for the previous field doesn't count), then closes the keyboard with the
     // app's "Done" button — like a person would before moving to a field hidden behind it.
@@ -58,15 +68,29 @@ class PantryPingUITestCase: XCTestCase {
             if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { break }
         }
         field.typeText(text)
+        dismissKeyboard()
+    }
+
+    // Taps the keyboard's "Done" button if it's showing. While the keyboard is still
+    // animating, the button can exist with no usable frame, and asking whether it's hittable
+    // then fails the test outright — so wait for a real frame first.
+    func dismissKeyboard() {
         let done = app.toolbars.buttons["Done"]
-        if done.exists && done.isHittable {
-            done.tap()
+        guard done.waitForExistence(timeout: 1) else { return }
+        for _ in 0..<10 where done.exists {
+            if !done.frame.isEmpty && done.isHittable {
+                done.tap()
+                return
+            }
+            usleep(200_000)
         }
     }
 
     // Search narrows the list so the row is on screen.
     func search(_ text: String) {
         let field = app.searchFields.firstMatch
+        // The search bar hides when a long list is scrolled (e.g. at large text sizes).
+        if !field.waitForExistence(timeout: 2) { app.swipeDown() }
         tap(field, until: app.keyboards.firstMatch)
         field.typeText(text)
     }
@@ -79,14 +103,17 @@ class PantryPingUITestCase: XCTestCase {
         add(attachment)
     }
 
+    // Opens the sample kitchen, which is never saved. A test that needs food to survive a
+    // restart launches with "-seedSamples" (and a disk store) instead.
+    // Waits for the first sample row: at the largest text sizes, later ones start off screen.
     func loadSamples() {
-        tap(app.buttons["Try Sample Groceries"], until: row("Milk"))
+        tap(app.buttons["Try Sample Items"], until: row("Strawberries"))
     }
 
     // Opens "+" → New Product.
     func openNewProductForm() {
-        tap(app.buttons["Add Grocery"].firstMatch, until: app.buttons["New Product"])
-        tap(app.buttons["New Product"], until: app.textFields["Product name, e.g. Protein Granola"])
+        tap(app.buttons["Add Item"].firstMatch, until: app.buttons["New Item"])
+        tap(app.buttons["New Item"], until: app.textFields["Item name, e.g. Protein Granola"])
     }
 
     // A menu-style picker, found by its label (which reads "Unit, servings").

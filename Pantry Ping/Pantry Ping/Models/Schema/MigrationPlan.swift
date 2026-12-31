@@ -7,23 +7,24 @@ import Foundation
 import SwiftData
 
 // The rest of the app uses these short names. They always point at the NEWEST schema;
-// when a SchemaV4 is added, only these lines change.
-typealias GroceryItem = SchemaV3.GroceryItem
-typealias Product = SchemaV3.Product
-typealias UsageEntry = SchemaV3.UsageEntry
-typealias FoodEvent = SchemaV3.FoodEvent
-typealias PreparedMeal = SchemaV3.PreparedMeal
-typealias MealIngredient = SchemaV3.MealIngredient
-typealias ShoppingItem = SchemaV3.ShoppingItem
+// when a SchemaV5 is added, only these lines change.
+typealias CurrentSchema = SchemaV4
+typealias GroceryItem = CurrentSchema.GroceryItem
+typealias Product = CurrentSchema.Product
+typealias UsageEntry = CurrentSchema.UsageEntry
+typealias FoodEvent = CurrentSchema.FoodEvent
+typealias PreparedMeal = CurrentSchema.PreparedMeal
+typealias MealIngredient = CurrentSchema.MealIngredient
+typealias ShoppingItem = CurrentSchema.ShoppingItem
 
 // Lists every schema version in order and how to move from each to the next.
 enum PantryPingMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [SchemaV1.self, SchemaV2.self, SchemaV3.self]
+        [SchemaV1.self, SchemaV2.self, SchemaV3.self, SchemaV4.self]
     }
 
     static var stages: [MigrationStage] {
-        [migrateV1toV2, migrateV2toV3]
+        [migrateV1toV2, migrateV2toV3, migrateV3toV4]
     }
 
     // A custom stage: SwiftData first adds the new tables and columns automatically,
@@ -43,6 +44,13 @@ enum PantryPingMigrationPlan: SchemaMigrationPlan {
     // can do it by itself — a "lightweight" migration with no custom code.
     static var migrateV2toV3: MigrationStage {
         .lightweight(fromVersion: SchemaV2.self, toVersion: SchemaV3.self)
+    }
+
+    // V4 adds two defaulted flags (existing packages keep a known purchase date; existing
+    // uses stay exact) and one optional link (older meals simply have none), so this is
+    // lightweight too.
+    static var migrateV3toV4: MigrationStage {
+        .lightweight(fromVersion: SchemaV3.self, toVersion: SchemaV4.self)
     }
 
     // Runs while the database is at version 2, so it must use SchemaV2's types directly

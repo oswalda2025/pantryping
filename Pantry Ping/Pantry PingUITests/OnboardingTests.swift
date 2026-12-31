@@ -19,11 +19,20 @@ final class OnboardingTests: PantryPingUITestCase {
         type("Dhiren", into: app.textFields["Your name"])
         app.buttons["Continue"].tap()
 
-        let start = app.buttons["Start Using Pantry Ping"]
-        XCTAssertTrue(start.waitForExistence(timeout: 5))
-        XCTAssertFalse(start.isEnabled, "A household type must be chosen first")
+        let next = app.buttons["Continue"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertFalse(next.isEnabled, "A household type must be chosen first")
         tap(element(containing: "Student"), until: element(containing: "Add prices when you buy"))
         keepScreenshot(named: "Onboarding household")
+        XCTAssertTrue(next.isEnabled)
+        next.tap()
+
+        // Casual or Fitness: a choice is required, then it's saved.
+        let start = app.buttons["Start Using Pantry Ping"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertFalse(start.isEnabled, "A mode must be chosen first")
+        tap(element(containing: "Casual"), until: start)
+        keepScreenshot(named: "Onboarding mode")
         XCTAssertTrue(start.isEnabled)
         start.tap()
 
@@ -39,17 +48,22 @@ final class OnboardingTests: PantryPingUITestCase {
         XCTAssertTrue(app.staticTexts["Your kitchen is empty"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Get Started"].exists)
 
-        // The choice shows in Settings.
-        tap(app.buttons["More"], until: app.buttons["Settings"])
+        // Casual Mode: no Food Log tab.
+        XCTAssertFalse(app.tabBars.buttons["Log"].exists)
+
+        // The choices show in Settings, one tap away.
         tap(app.buttons["Settings"], until: app.navigationBars["Settings"])
         XCTAssertTrue(element(containing: "Student").waitForExistence(timeout: 5))
         XCTAssertEqual(app.textFields["Your name"].value as? String, "Dhiren")
+        XCTAssertTrue(app.buttons["Casual"].isSelected || element(containing: "Casual").exists)
     }
 
     func testNameIsOptional() {
         tap(app.buttons["Get Started"], until: app.buttons["Skip"])
         app.buttons["Skip"].tap()
-        tap(element(containing: "Family or household"), until: app.buttons["Start Using Pantry Ping"])
+        tap(element(containing: "Family or household"), until: app.buttons["Continue"])
+        app.buttons["Continue"].tap()
+        tap(element(containing: "Fitness"), until: app.buttons["Start Using Pantry Ping"])
         app.buttons["Start Using Pantry Ping"].tap()
         XCTAssertTrue(app.staticTexts["Your kitchen is empty"].waitForExistence(timeout: 10))
     }

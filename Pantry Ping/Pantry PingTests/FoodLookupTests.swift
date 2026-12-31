@@ -100,7 +100,7 @@ struct FoodLookupTests {
     }
 
     @Test func savedProductKeepsItsBarcodeAndSource() throws {
-        let container = try ModelContainer(for: Schema(versionedSchema: SchemaV3.self),
+        let container = try ModelContainer(for: Schema(versionedSchema: CurrentSchema.self),
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = ModelContext(container)
         let lookup = try #require(try FoodLookup.parseUSDA(data(Self.usdaCheerios), barcode: "016000275287"))
@@ -113,5 +113,19 @@ struct FoodLookupTests {
         #expect(saved.barcode == "016000275287")
         #expect(saved.nutritionSource == .usda)
         #expect(saved.servingDescription == "20 g")
+    }
+}
+
+// Open Food Facts by default; USDA only with the user's own key (no shared key in the app).
+struct LookupSourceTests {
+    @Test func withoutAKeyOnlyOpenFoodFactsIsAsked() {
+        #expect(FoodLookup.sources(usdaKey: nil) == [.openFoodFacts])
+        #expect(FoodLookup.sources(usdaKey: "") == [.openFoodFacts])
+        #expect(FoodLookup.sources(usdaKey: "   ") == [.openFoodFacts])
+    }
+
+    @Test func withAKeyUSDAIsAskedFirst() {
+        #expect(FoodLookup.sources(usdaKey: " abc123 ") == [.usda, .openFoodFacts])
+        #expect(FoodLookup.personalKey(" abc123 ") == "abc123")
     }
 }

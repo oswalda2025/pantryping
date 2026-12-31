@@ -48,6 +48,18 @@ extension GroceryItem {
         product?.name ?? name
     }
 
+    // The purchase date, or nil when it was never given. Screens show this, never
+    // `purchaseDate` directly, so a placeholder date is never presented as a fact.
+    var knownPurchaseDate: Date? {
+        purchaseDateKnown ? purchaseDate : nil
+    }
+
+    // Tells apart several packages of the same thing: "Bought Sep 3" or "Added Sep 3".
+    var purchaseLabel: String {
+        let day = (knownPurchaseDate ?? dateAdded).formatted(.dateTime.day().month(.abbreviated))
+        return purchaseDateKnown ? "Bought \(day)" : "Added \(day)"
+    }
+
     // Adds a dated line to this package's history.
     func addEvent(_ kind: FoodEventKind, date: Date = .now, detail: String = "") {
         let event = FoodEvent(kind: kind, date: date, detail: detail)
@@ -68,5 +80,14 @@ extension GroceryItem {
 enum CalendarDay {
     static func noon(_ date: Date, calendar: Calendar = .current) -> Date {
         calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date
+    }
+
+    // True when both are the same calendar day, or both are missing.
+    static func isSame(_ first: Date?, _ second: Date?, calendar: Calendar = .current) -> Bool {
+        switch (first, second) {
+        case (nil, nil): true
+        case let (first?, second?): calendar.isDate(first, inSameDayAs: second)
+        default: false
+        }
     }
 }

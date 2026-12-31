@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Privacy manifest, required by the App Store.
-  Pantry Ping doesn't track anyone and collects no data: everything stays on the device.
+  Pantry Ping doesn't track anyone and the developer receives no data. Barcode
+  lookups go to Open Food Facts (and USDA, with the user's own key); see PrivacyPolicyView.
   It declares UserDefaults because the app stores small settings there
   (the reminders toggle, the last storage location picked), and reason CA92.1 means
   "read and written only by this app itself".
