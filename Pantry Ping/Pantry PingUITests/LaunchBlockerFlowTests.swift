@@ -33,6 +33,11 @@ final class LaunchBlockerFlowTests: PantryPingUITestCase {
         XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
         // The sheet the change was made in is still open underneath.
         XCTAssertTrue(app.navigationBars["Eggs"].exists)
+
+        // Back on the main screen, a strip keeps saying that the change isn't saved.
+        app.navigationBars["Eggs"].buttons.firstMatch.tap()
+        app.navigationBars["Saved Products"].buttons["Done"].tap()
+        XCTAssertTrue(element(containing: "Changes not saved").waitForExistence(timeout: 5))
     }
 
     func testChangesAreSavedWithoutLeavingTheApp() {

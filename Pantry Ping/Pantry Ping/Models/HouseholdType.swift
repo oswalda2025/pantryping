@@ -27,7 +27,7 @@ enum HouseholdType: String, CaseIterable, Identifiable {
         switch self {
         case .student: "Simple inventory, quick meals, and keeping grocery costs down."
         case .solo: "Meal prep, nutrition, and wasting less when cooking for one."
-        case .household: "Bigger shops, shared groceries, and keeping everyone organized."
+        case .household: "Bigger shops, more food to track, and keeping the kitchen organized."
         }
     }
 
@@ -46,8 +46,8 @@ enum HouseholdType: String, CaseIterable, Identifiable {
             ["Add prices when you buy — History shows what you spend each day.",
              "Try Meals: cook once, eat for days, and log each portion."]
         case .solo:
-            ["Use Some logs what you eat, with calories and macros when you add them.",
-             "Freeze half a pack when it's too much for one — the app tracks it."]
+            ["Use Some records what you ate or cooked, so you know how much is left.",
+             "Freeze food you won't finish in time — Pantry Ping keeps track of it."]
         case .household:
             ["The Shopping list turns straight into purchases when you get home.",
              "Buy Again reuses a product's details, so big shops are quick to add."]

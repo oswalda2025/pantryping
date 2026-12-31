@@ -105,6 +105,7 @@ private struct UndoBanner: ViewModifier {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
@@ -132,7 +133,7 @@ private struct UndoBanner: ViewModifier {
                 .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
                 .padding(.horizontal)
                 .padding(.bottom, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reducesMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 .accessibilityElement(children: .contain)
                 // `.task(id:)` restarts the timer for each new notice. SwiftUI also cancels it when
                 // the screen changes (e.g. popping back from an item); a cancelled timer must

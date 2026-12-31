@@ -73,6 +73,11 @@ struct ContentView: View {
                 Label("Temporary kitchen: changes won't be saved.", systemImage: "exclamationmark.triangle.fill")
                     .padding(.vertical, 8)
                     .noticeStyle()
+            } else if hasUnsavedFailure {
+                // The alert can be answered "Not Now"; this stays until a save works.
+                Label("Changes not saved. Free up space and keep Pantry Ping open.", systemImage: "exclamationmark.triangle.fill")
+                    .padding(.vertical, 8)
+                    .noticeStyle()
             }
             tabs
         }

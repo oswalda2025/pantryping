@@ -248,11 +248,14 @@ struct UseByShortcuts: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack {
                 ForEach(UseByShortcut.allCases) { shortcut in
-                    Button(shortcut.title) {
+                    Button {
                         withAnimation {
                             date = shortcut.date(from: now)
                             hasDate = true
                         }
+                    } label: {
+                        // With the pill's own padding, at least 44 points to tap.
+                        Text(shortcut.title).frame(minHeight: 34)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

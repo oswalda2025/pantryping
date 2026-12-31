@@ -198,8 +198,13 @@ struct HomeView: View {
                 // The big + button below is the way to add; one button, not two.
                 Text("Tap + to add what you bought, and Pantry Ping will tell you what to use first.")
             } actions: {
-                Button("Try Sample Items") {
+                Button {
                     sampleKitchen?.enter(now: now)
+                } label: {
+                    // 44 points: the smallest size that's easy to tap.
+                    Text("Try Sample Items")
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
                 }
             }
         }
