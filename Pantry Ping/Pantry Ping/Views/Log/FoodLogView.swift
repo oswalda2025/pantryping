@@ -38,6 +38,16 @@ struct FoodLogView: View {
                 daySwitcher
             }
 
+            // A row, not an overlay: an overlay covers the day buttons at large text.
+            if entries.isEmpty {
+                ContentUnavailableView(
+                    isToday ? "Nothing logged today" : "Nothing logged",
+                    systemImage: "fork.knife",
+                    description: Text("When you use some food or eat a portion and choose “Ate”, it shows up here.")
+                )
+                .listRowBackground(Color.clear)
+            }
+
             if !entries.isEmpty {
                 Section {
                     LabeledContent("Calories", value: total.calories.text(unit: "kcal", digits: 0))
@@ -66,15 +76,6 @@ struct FoodLogView: View {
                 } footer: {
                     Text("Swipe left to undo an entry. The amount goes back to its item or meal, if it still exists.")
                 }
-            }
-        }
-        .overlay {
-            if entries.isEmpty {
-                ContentUnavailableView(
-                    isToday ? "Nothing logged today" : "Nothing logged",
-                    systemImage: "fork.knife",
-                    description: Text("When you use some food or eat a portion and choose “Ate”, it shows up here.")
-                )
             }
         }
     }
