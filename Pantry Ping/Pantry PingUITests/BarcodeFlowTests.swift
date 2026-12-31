@@ -71,7 +71,18 @@ final class BarcodeFlowTests: PantryPingUITestCase {
     func testWithoutAConnectionAddByHandKeepsTheBarcode() {
         lookUp("999999999993")
         XCTAssertTrue(element(containing: "Couldn't reach").waitForExistence(timeout: 10))
-        app.buttons["Add by Hand"].tap()
+        // A number of the wrong length takes the old barcode's button away with its message.
+        let field = app.textFields["Barcode number"]
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "123456789")
+        app.buttons["Look Up"].tap()
+        XCTAssertTrue(element(containing: "doesn't look like").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Add by Hand"].exists)
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9) + "999999999993")
+        app.buttons["Look Up"].tap()
+        XCTAssertTrue(element(containing: "Couldn't reach").waitForExistence(timeout: 10))
+        tap(app.buttons["Add by Hand"], until: app.textFields["Item name, e.g. Protein Granola"])
         type("Offline Snack", into: app.textFields["Item name, e.g. Protein Granola"])
         app.switches["Purchase date"].switches.firstMatch.tap()
         app.navigationBars["New Item"].buttons["Save"].tap()

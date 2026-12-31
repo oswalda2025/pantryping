@@ -5,7 +5,7 @@ The owner of the repository is responsible for each step.
 ## Release
 
 1. `main` is green in GitHub Actions.
-2. Run the whole test suite in Xcode (⌘U), then once more in German (Edit Scheme > Test > App Language).
+2. Run the whole test suite in Xcode (⌘U), then the unit tests once more in German (Edit Scheme > Test > App Language).
 3. Raise the build number (`CURRENT_PROJECT_VERSION`). Raise the version (`MARKETING_VERSION`) for a new release.
 4. Product > Archive. Upload to TestFlight and use the build on a real iPhone, updating over the previous version so your data is migrated.
 5. Tag that commit and push the tag: `git tag v1.0-1 && git push origin v1.0-1`.

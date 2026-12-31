@@ -21,6 +21,7 @@ struct ScanBarcodeView: View {
     @State private var usdaKey = USDAKeyStore.shared.read()
 
     @State private var typedCode = ""
+    @FocusState private var isTyping: Bool
     @State private var isLookingUp = false
     @State private var lookupTask: Task<Void, Never>?
     // Where to go once the barcode is resolved. Setting it pushes the next screen.
@@ -86,6 +87,7 @@ struct ScanBarcodeView: View {
                 AdaptiveStack {
                     TextField("Barcode number", text: $typedCode)
                         .keyboardType(.numberPad)
+                        .focused($isTyping)
                         .accessibilityLabel("Barcode number")
                     Button("Look Up") { handle(typedCode.filter(\.isNumber)) }
                         .disabled(typedCode.filter(\.isNumber).count < 8 || isLookingUp)
@@ -210,12 +212,15 @@ struct ScanBarcodeView: View {
         let code = trimmed
         guard Self.barcodeLengths.contains(code.count), !isLookingUp, route == nil else {
             if !Self.barcodeLengths.contains(code.count) && !code.isEmpty {
+                unansweredCode = nil
                 message = "That doesn't look like a product barcode. They have 8, 12, 13, or 14 digits."
             }
             return
         }
         message = nil
         unansweredCode = nil
+        // The keyboard would sit over the answer, and taps there wouldn't arrive.
+        isTyping = false
 
         // Already saved? Buying again needs no lookup at all. The exact barcode wins over one
         // that only matches once zeros and short forms are evened out.
