@@ -67,4 +67,17 @@ final class BarcodeFlowTests: PantryPingUITestCase {
         lookUp("000000000017")
         XCTAssertTrue(app.navigationBars["Buy Again"].waitForExistence(timeout: 10))
     }
+
+    func testWithoutAConnectionAddByHandKeepsTheBarcode() {
+        lookUp("999999999993")
+        XCTAssertTrue(element(containing: "Couldn't reach").waitForExistence(timeout: 10))
+        app.buttons["Add by Hand"].tap()
+        type("Offline Snack", into: app.textFields["Item name, e.g. Protein Granola"])
+        app.switches["Purchase date"].switches.firstMatch.tap()
+        app.navigationBars["New Item"].buttons["Save"].tap()
+        XCTAssertTrue(row("Offline Snack").waitForExistence(timeout: 10))
+
+        lookUp("999999999993")
+        XCTAssertTrue(app.navigationBars["Buy Again"].waitForExistence(timeout: 10))
+    }
 }

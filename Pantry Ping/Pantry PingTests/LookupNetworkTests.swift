@@ -71,6 +71,7 @@ struct LookupNetworkTests {
         FakeServer.answers = [:]
         FakeServer.asked = []
         FakeServer.bytesSent = 0
+        FoodLookup.pausedUntil = [:]
     }
 
     private func lookup(_ barcode: String = "012345000065", key: String? = nil) async -> FoodLookup.Outcome {
@@ -119,6 +120,35 @@ struct LookupNetworkTests {
         #expect(await lookup(key: "key") == .notFound)
         FakeServer.answers[foodFacts] = nil
         #expect(await lookup(key: "key") == .unavailable)
+    }
+
+    // "No match" from one database says nothing while the other couldn't answer.
+    @Test func aFoodIsNotCalledUnknownWhileADatabaseCouldNotAnswer() async {
+        FakeServer.answers = [usda: .init(body: Data(#"{"foods":[]}"#.utf8)), foodFacts: .init(status: 500)]
+        #expect(await lookup(key: "key") == .unavailable)
+    }
+
+    @Test func aRefusedKeyIsRememberedUntilUSDAAccepts() async {
+        defer { UserDefaults.standard.removeObject(forKey: FoodLookup.keyRefusedKey) }
+        FakeServer.answers = [usda: .init(status: 403), foodFacts: .init(body: oats)]
+        _ = await lookup(key: "key")
+        #expect(UserDefaults.standard.bool(forKey: FoodLookup.keyRefusedKey))
+        FakeServer.answers[usda] = .init(body: Data(#"{"foods":[]}"#.utf8))
+        _ = await lookup(key: "key")
+        #expect(!UserDefaults.standard.bool(forKey: FoodLookup.keyRefusedKey))
+    }
+
+    @Test func aSiteThatAsksForAPauseIsNotAskedAgainMeanwhile() async throws {
+        FakeServer.answers[foodFacts] = .init(status: 429, headers: ["Retry-After": "120"])
+        #expect(await lookup() == .unavailable)
+        #expect(await lookup() == .unavailable)
+        #expect(FakeServer.asked.count == 1)
+        let until = try #require(FoodLookup.pausedUntil[foodFacts])
+        #expect(until.timeIntervalSinceNow > 100 && until.timeIntervalSinceNow <= 120)
+        // Once the time is over, it is asked again.
+        FoodLookup.pausedUntil[foodFacts] = .now
+        _ = await lookup()
+        #expect(FakeServer.asked.count == 2)
     }
 
     // MARK: - Oversized answers
