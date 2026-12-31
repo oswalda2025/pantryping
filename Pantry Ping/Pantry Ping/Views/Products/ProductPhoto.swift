@@ -71,7 +71,9 @@ struct ProductThumbnail: View {
                 return
             }
             let pixels = size * 3
-            image = await full.byPreparingThumbnail(ofSize: CGSize(width: pixels, height: pixels)) ?? full
+            let thumbnail = await full.byPreparingThumbnail(ofSize: CGSize(width: pixels, height: pixels))
+            guard !Task.isCancelled else { return }
+            image = thumbnail ?? full
         }
     }
 }

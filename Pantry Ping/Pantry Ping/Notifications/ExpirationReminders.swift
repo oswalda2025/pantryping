@@ -126,10 +126,10 @@ enum ExpirationReminders {
         // the four relevant days per item instead of scanning the whole 60-day window.
         var itemsByDayOffset: [Int: [(item: ReminderItem, daysLeft: Int)]] = [:]
         for item in items {
-            let expirationDay = calendar.startOfDay(for: item.expirationDate)
+            let expirationDay = CalendarDay.noon(item.expirationDate, calendar: calendar)
             // Count calendar days, not seconds / 86400: a DST change makes some days
             // 23 or 25 hours long, which would break the division.
-            guard let expiryOffset = calendar.dateComponents([.day], from: today, to: expirationDay).day else {
+            guard let expiryOffset = calendar.dateComponents([.day], from: CalendarDay.noon(now, calendar: calendar), to: expirationDay).day else {
                 continue
             }
             for daysLeft in leadDays {

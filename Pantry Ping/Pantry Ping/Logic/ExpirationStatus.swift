@@ -40,8 +40,9 @@ enum ExpirationStatus: Int, CaseIterable, Comparable {
     // and daylight-saving changes. `now` and `calendar` are parameters so tests can fix them.
     static func daysRemaining(until date: Date?, now: Date, calendar: Calendar = .current) -> Int? {
         guard let date else { return nil }
-        let today = calendar.startOfDay(for: now)
-        let day = calendar.startOfDay(for: date)
+        // Noon to noon: where clocks skip midnight, a day's start is an hour late.
+        let today = CalendarDay.noon(now, calendar: calendar)
+        let day = CalendarDay.noon(date, calendar: calendar)
         return calendar.dateComponents([.day], from: today, to: day).day
     }
 

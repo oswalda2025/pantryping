@@ -46,9 +46,10 @@ nonisolated struct USDAKeyStore {
         return SecItemAdd(item.merging(values) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
-    // Moves a key saved by an earlier version. The old copy goes only once the new one is safe.
+    // Moves a key saved by an earlier version, unless a newer one has been entered since.
+    // The old copy goes only once a key is safe.
     func moveFromDefaults(_ defaults: UserDefaults = .standard) {
         guard let old = defaults.string(forKey: Self.oldDefaultsKey) else { return }
-        if save(old) { defaults.removeObject(forKey: Self.oldDefaultsKey) }
+        if !read().isEmpty || save(old) { defaults.removeObject(forKey: Self.oldDefaultsKey) }
     }
 }
