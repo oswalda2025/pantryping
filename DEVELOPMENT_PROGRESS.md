@@ -146,12 +146,4 @@ Test totals: **unit 351/351** (default region and German) · **UI 58/58 in one r
 
 ## Next action
 
-The owner does the iPhone checks on the `chore/p2-quality` build: reminders, then either upgrading existing data or clearing it, then Casual Mode. Then merge into `main` using the plan below, which was written for `dev/v4-modes-meals`; the P0, P1 and P2 branches sit on top of it. Overnight report: `../Pantry-Ping-Overnight-Report.pdf`.
-
-## Merge plan (recommended)
-
-1. The full UI suite passes in one run on `dev/v4-modes-meals`.
-2. **Before** installing on the iPhone, tag the current `main` (`v0.3-schema-v3`) as a known-good rollback point.
-3. The owner installs the branch build over their real data and confirms the V3 → V4 upgrade (items, meals, log intact).
-4. Merge with `git merge --no-ff dev/v4-modes-meals`, so the whole V4 milestone is one revertible merge commit while each step stays in history.
-5. Push `main` and the tag to GitHub (only with the owner's go-ahead).
+The owner does the iPhone checks (reminders, camera, upgrading existing data, Casual Mode) and merges the open pull request into `main`. Then release using [RELEASE.md](RELEASE.md).
