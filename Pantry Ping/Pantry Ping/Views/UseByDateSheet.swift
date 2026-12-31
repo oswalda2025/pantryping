@@ -91,7 +91,7 @@ struct UseByDateSheet: View {
                         Label("Its date has passed. \(StorageGuidance.cookingWarning)",
                               systemImage: "exclamationmark.triangle")
                             .font(.callout)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.warningText)
                     }
                 }
 

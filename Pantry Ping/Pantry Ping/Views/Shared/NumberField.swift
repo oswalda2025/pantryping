@@ -87,7 +87,7 @@ struct SuggestedTag: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(.purple.opacity(0.15), in: Capsule())
-            .foregroundStyle(.purple)
+            .foregroundStyle(.primary) // Purple text on the purple tint was too faint.
             .accessibilityLabel("Suggested date")
     }
 }

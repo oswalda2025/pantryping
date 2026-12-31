@@ -106,7 +106,7 @@ struct MealStorageFields: View {
             Section {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.warningText)
             }
         }
 

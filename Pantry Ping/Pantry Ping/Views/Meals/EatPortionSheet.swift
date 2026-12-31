@@ -61,7 +61,7 @@ struct EatPortionSheet: View {
                         Text("Leaves \(meal.amountText(milli: meal.remainingAmountMilli - milli)).")
                     case .failure(let error):
                         Text(amount.isBlank ? "\(meal.remainingText) left." : error.localizedDescription)
-                            .foregroundStyle(amount.isBlank ? Color.secondary : Color.red)
+                            .foregroundStyle(amount.isBlank ? Color.secondary : Color.dangerText)
                     }
                 }
 
@@ -85,7 +85,7 @@ struct EatPortionSheet: View {
                 }
 
                 if let errorMessage {
-                    Section { Text(errorMessage).foregroundStyle(.red) }
+                    Section { Text(errorMessage).foregroundStyle(Color.dangerText) }
                 }
             }
             .navigationTitle("Eat \(meal.name)")

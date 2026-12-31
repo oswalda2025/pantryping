@@ -223,12 +223,12 @@ struct PackageDateFields: View {
     private var footer: some View {
         if draft.isMissingADate {
             Label(PackageDraft.missingDateMessage, systemImage: "calendar.badge.exclamationmark")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Color.warningText)
         } else if draft.hasUseByDate && draft.hasPurchaseDate
                     && Calendar.current.startOfDay(for: draft.useByDate) < Calendar.current.startOfDay(for: draft.purchaseDate) {
             // A warning, not a block: adding food you already had can legitimately be past date.
             Text("The use-by date is before the purchase date — double-check it.")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Color.warningText)
         } else if draft.requiresADate && !draft.hasPurchaseDate {
             Text("The purchase date will be saved as “not entered”.")
         } else {

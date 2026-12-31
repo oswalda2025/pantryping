@@ -92,8 +92,8 @@ enum ExpirationStatus: Int, CaseIterable, Comparable {
     // (Yellow text on a white background is too faint to read.)
     var textColor: Color {
         switch self {
-        case .expired: .red
-        case .urgent: .orange
+        case .expired: .dangerText
+        case .urgent: .warningText
         default: .primary
         }
     }

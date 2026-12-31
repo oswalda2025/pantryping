@@ -104,7 +104,7 @@ struct ScanBarcodeView: View {
 
             if let message {
                 Section {
-                    Text(message).foregroundStyle(.orange)
+                    Text(message).foregroundStyle(Color.warningText)
                 }
             }
         }

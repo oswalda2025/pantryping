@@ -74,13 +74,13 @@ struct MealDetailView: View {
                             dismiss()
                         }
                     }
-                    .tint(.green)
+                    .tint(Color.successText)
                     Button("Thrown Away", systemImage: "trash") {
                         meal.status = .discarded
                         onResolved(ResolvedNotice(meal: meal))
                         dismiss()
                     }
-                    .tint(.red)
+                    .tint(Color.dangerText)
                 }
             } else {
                 Section {

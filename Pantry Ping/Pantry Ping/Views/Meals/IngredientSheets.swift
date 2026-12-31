@@ -127,7 +127,7 @@ struct IngredientPickerSheet: View {
                     Text("Amount")
                 } footer: {
                     if !amountEntry.isBlank, let amountProblem {
-                        Text(amountProblem).foregroundStyle(.red)
+                        Text(amountProblem).foregroundStyle(Color.dangerText)
                     }
                 }
             }
@@ -209,7 +209,7 @@ struct IngredientAmountSheet: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Now \(Quantity.text(draft.amount, unit: draft.unit)).")
                         if let amountProblem {
-                            Text(amountProblem).foregroundStyle(.red)
+                            Text(amountProblem).foregroundStyle(Color.dangerText)
                         } else if let limitText {
                             Text("Up to \(limitText) — what's left in your kitchen plus what this meal already used.")
                         }

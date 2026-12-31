@@ -59,7 +59,7 @@ struct SettingsView: View {
                        let settingsURL = URL(string: UIApplication.openNotificationSettingsURLString) {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("Notifications are off for Pantry Ping in iOS Settings.", systemImage: "bell.slash")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(Color.warningText)
                             Link("Open Settings", destination: settingsURL)
                         }
                         .font(.callout)
@@ -79,7 +79,7 @@ struct SettingsView: View {
                     if usdaKeyFailed {
                         Text("Your key couldn't be saved. Try entering it again.")
                             .font(.callout)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color.dangerText)
                     }
                     if let signUp = URL(string: "https://fdc.nal.usda.gov/api-key-signup") {
                         Link("Get a Free USDA Key", destination: signUp)
