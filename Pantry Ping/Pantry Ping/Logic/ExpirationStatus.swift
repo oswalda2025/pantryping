@@ -38,12 +38,13 @@ enum ExpirationStatus: Int, CaseIterable, Comparable {
     // Whole calendar days from today until `date` (0 = today, -1 = yesterday).
     // Counting calendar days, not 24-hour blocks, keeps this correct across midnight
     // and daylight-saving changes. `now` and `calendar` are parameters so tests can fix them.
-    static func daysRemaining(until date: Date?, now: Date, calendar: Calendar = .current) -> Int? {
+    nonisolated static func daysRemaining(until date: Date?, now: Date, calendar: Calendar = .current) -> Int? {
         guard let date else { return nil }
-        // Noon to noon: where clocks skip midnight, a day's start is an hour late.
-        let today = CalendarDay.noon(now, calendar: calendar)
-        let day = CalendarDay.noon(date, calendar: calendar)
-        return calendar.dateComponents([.day], from: today, to: day).day
+        let today = calendar.startOfDay(for: now)
+        let day = calendar.startOfDay(for: date)
+        // Rounded, because a day can start an hour early or late (daylight saving, including
+        // places that skip midnight). Cheaper than asking the calendar to count.
+        return Int((day.timeIntervalSince(today) / 86_400).rounded())
     }
 
     // Plain-language text so urgency never depends on color alone.

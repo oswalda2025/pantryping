@@ -77,7 +77,7 @@ extension GroceryItem {
 // We store them at 12:00 noon local time: a Date is a fixed instant, and a midnight
 // value can slide into the previous day after a time-zone change. Noon survives
 // shifts of up to ±11 hours and never lands on a daylight-saving transition.
-nonisolated enum CalendarDay {
+enum CalendarDay {
     static func noon(_ date: Date, calendar: Calendar = .current) -> Date {
         calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date
     }
