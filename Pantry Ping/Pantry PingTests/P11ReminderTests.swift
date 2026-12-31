@@ -25,6 +25,8 @@ final class FakeReminderCenter: ReminderCenter {
     // Every name that was ever scheduled, even if only for a moment.
     private(set) var everScheduled: Set<String> = []
     var onRemovePending: () -> Void = {}
+    // Called after every single change to the waiting reminders.
+    var onChange: () -> Void = {}
     var onAdd: () async -> Void = {}
     var onAsk: () async -> Void = {}
 
@@ -39,6 +41,7 @@ final class FakeReminderCenter: ReminderCenter {
     func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
         onRemovePending()
         identifiers.forEach { pending[$0] = nil }
+        onChange()
     }
     func add(_ request: UNNotificationRequest) async throws {
         await onAdd()
@@ -48,6 +51,7 @@ final class FakeReminderCenter: ReminderCenter {
             delivered[request.identifier] = DeliveredReminder(identifier: request.identifier, entries: entries)
         } else {
             pending[request.identifier] = request
+            onChange()
         }
     }
     func deliveredReminders() async -> [DeliveredReminder] { Array(delivered.values) }

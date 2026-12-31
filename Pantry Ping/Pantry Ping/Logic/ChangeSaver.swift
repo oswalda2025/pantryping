@@ -17,6 +17,9 @@ final class ChangeSaver {
 
     // True from the first failed save until one works. The unsaved changes stay in memory.
     private(set) var hasUnsavedFailure = false
+    // How many times saving has started working again. The flag above can go on and off within
+    // one screen update; a count can't be missed.
+    private(set) var recoveries = 0
     // True while the user still has to be told about a failure.
     private(set) var needsAlert = false
     private var lastAttempt = Date.distantPast
@@ -31,8 +34,7 @@ final class ChangeSaver {
     @discardableResult
     func save(_ context: ModelContext, now: Date = .now) -> Bool {
         guard context.hasChanges else {
-            hasUnsavedFailure = false
-            needsAlert = false
+            noteSuccess()
             return true
         }
         lastAttempt = now
@@ -41,8 +43,7 @@ final class ChangeSaver {
             // twice unless the database is read in between. `FailedSaveTests` checks it.
             _ = try context.fetchCount(FetchDescriptor<GroceryItem>())
             try context.save()
-            hasUnsavedFailure = false
-            needsAlert = false
+            noteSuccess()
             return true
         } catch {
             // Alert once per run of failures, not on every quiet retry.
@@ -52,6 +53,12 @@ final class ChangeSaver {
             discardFirstFetch(context)
             return false
         }
+    }
+
+    private func noteSuccess() {
+        if hasUnsavedFailure { recoveries += 1 }
+        hasUnsavedFailure = false
+        needsAlert = false
     }
 
     // The first fetch after a failed save lists each new item twice. This does that fetch and
