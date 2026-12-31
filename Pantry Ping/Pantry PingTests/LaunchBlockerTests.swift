@@ -9,6 +9,7 @@
 import Foundation
 import SwiftData
 import Testing
+import UIKit
 import UserNotifications
 @testable import Pantry_Ping
 
@@ -110,6 +111,103 @@ struct FailedSaveTests {
         #expect(saved.usageEntries?.count == 1)
         #expect(saved.remainingAmountMilli == 800_000)
         #expect(saved.notes == "Top shelf")
+    }
+
+    // Random dots: the hardest picture to shrink.
+    private func hardPhoto(_ width: Int, _ height: Int) throws -> UIImage {
+        var generator = SystemRandomNumberGenerator()
+        let dots = Data((0..<width * height * 4).map { _ in UInt8.random(in: 0...255, using: &generator) })
+        let provider = try #require(CGDataProvider(data: dots as CFData))
+        let image = try #require(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                         bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        return UIImage(cgImage: image)
+    }
+
+    private func photoFiles(in folder: URL) -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: folder.appending(path: ".kitchen_SUPPORT/_EXTERNAL_DATA").path)) ?? []
+    }
+
+    // Before the fix this crashed the whole app: iOS stores a big photo in its own file, and
+    // crashes instead of reporting an error when the disk is full.
+    @Test(arguments: [(1600, 1200), (900, 2400)])
+    func aNewPhotoOnAFullDiskIsKeptAndSavedLater(width: Int, height: Int) throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "kitchen.store")
+        let context = try openStore(at: url)
+        let rice = Product(name: "Rice")
+        context.insert(rice)
+        try context.save()
+
+        var draft = ProductDraft(product: rice)
+        draft.photoData = ProductPhoto.jpegData(from: try hardPhoto(width, height))
+        let photo = try #require(draft.photoData)
+        #expect(photo.count <= ProductPhoto.maximumBytes)
+        draft.apply(to: rice)
+        let saver = ChangeSaver()
+        let results = withFullDisk { (saver.save(context), saver.save(context)) }
+        #expect(results == (false, false))
+        #expect(saver.needsAlert)
+        #expect(try openStore(at: url).fetch(FetchDescriptor<Product>()).map(\.name) == ["Rice"], "What was saved is still there")
+
+        #expect(saver.save(context))
+        let saved = try openStore(at: url).fetch(FetchDescriptor<Product>())
+        #expect(saved.map(\.photoData) == [photo])
+        #expect(photoFiles(in: folder).isEmpty, "A photo in its own file can crash the app when the disk is full")
+    }
+
+    // Kitchens from before the fix hold big photos. Editing such a product must not write the photo again.
+    @Test func editingAProductWithAnOldBigPhotoOnAFullDiskIsSavedLater() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "kitchen.store")
+        let photo = Data((0..<300_000).map { _ in UInt8.random(in: 0...255) })
+        do {
+            let context = try openStore(at: url)
+            let rice = Product(name: "Rice")
+            rice.photoData = photo
+            context.insert(rice)
+            try context.save()
+        }
+        let files = photoFiles(in: folder)
+        #expect(files.count == 1)
+
+        let context = try openStore(at: url)
+        let rice = try #require(try context.fetch(FetchDescriptor<Product>()).first)
+        var draft = ProductDraft(product: rice)
+        draft.name = "Brown Rice"
+        draft.apply(to: rice)
+        let saver = ChangeSaver()
+        #expect(!withFullDisk { saver.save(context) })
+        #expect(saver.save(context))
+        let saved = try #require(try openStore(at: url).fetch(FetchDescriptor<Product>()).first)
+        #expect(saved.name == "Brown Rice")
+        #expect(saved.photoData == photo)
+        #expect(photoFiles(in: folder) == files)
+
+        // Taking the photo away, or choosing a new one, writes no file either.
+        for new in [ProductPhoto.jpegData(from: try hardPhoto(300, 300)), nil] {
+            rice.photoData = photo
+            try context.save()
+            draft.photoData = new
+            draft.apply(to: rice)
+            #expect(!withFullDisk { saver.save(context) })
+            #expect(saver.save(context))
+            #expect(try openStore(at: url).fetch(FetchDescriptor<Product>()).map(\.photoData) == [new])
+        }
+    }
+
+    @Test func aSimplePhotoKeepsItsSize() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let plain = UIGraphicsImageRenderer(size: CGSize(width: 2048, height: 1536), format: format).image {
+            UIColor.orange.setFill()
+            $0.fill(CGRect(x: 0, y: 0, width: 2048, height: 1536))
+        }
+        let shrunk = try #require(ProductPhoto.jpegData(from: plain).flatMap(UIImage.init))
+        #expect(shrunk.size == CGSize(width: 1024, height: 768))
     }
 
     @Test func automaticSavesWaitAfterAFailureAndAlertOnlyOnce() throws {

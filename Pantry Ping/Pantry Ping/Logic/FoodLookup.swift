@@ -46,7 +46,10 @@ enum FoodLookup {
     enum Outcome: Equatable {
         case found(FoodLookupResult)
         case notFound
+        // No database could be reached.
         case offline
+        // A database was reached, but only answered with an error or something unreadable.
+        case unavailable
     }
 
     // Limits on what a database may send. Anyone can edit Open Food Facts, so its answers
@@ -67,46 +70,73 @@ enum FoodLookup {
 
     // MARK: - Barcodes
 
-    // Just the digits, without leading zeros — so "016000275287", "0016000275287" and
-    // USDA's 14-digit "00016000275287" all compare equal.
+    // Just the digits of the long form, without leading zeros — so "016000275287",
+    // "0016000275287" and USDA's 14-digit "00016000275287" all compare equal.
     nonisolated static func canonical(_ barcode: String) -> String {
-        let digits = barcode.filter(\.isNumber)
+        let digits = longForm(barcode.filter(\.isNumber))
         let trimmed = digits.drop { $0 == "0" }
         return trimmed.isEmpty ? digits : String(trimmed)
     }
 
+    // The 12 digits that a short US barcode (UPC-E, 8 digits starting with 0) stands for; any
+    // other barcode unchanged. The last digit is a check digit for the long form, so a barcode
+    // where it doesn't fit is something else.
+    nonisolated static func longForm(_ digits: String) -> String {
+        let short = digits.compactMap(\.wholeNumberValue)
+        guard digits.count == 8, short.count == 8, short[0] == 0 else { return digits }
+        let zeros = [0, 0, 0, 0]
+        let long: [Int] = switch short[6] {
+        case 0...2: short[0...2] + [short[6]] + zeros + short[3...5]
+        case 3: short[0...3] + [0] + zeros + short[4...5]
+        case 4: short[0...4] + [0] + zeros + [short[5]]
+        default: short[0...5] + zeros + [short[6]]
+        }
+        let sum = long.enumerated().reduce(0) { $0 + $1.element * ($1.offset.isMultiple(of: 2) ? 3 : 1) }
+        guard (10 - sum % 10) % 10 == short[7] else { return digits }
+        return (long + [short[7]]).map(String.init).joined()
+    }
+
     // USDA stores barcodes as 14 digits padded with zeros (GTIN-14).
     nonisolated static func gtin14(_ barcode: String) -> String {
-        let digits = barcode.filter(\.isNumber)
+        let digits = longForm(barcode.filter(\.isNumber))
         return String(repeating: "0", count: max(0, 14 - digits.count)) + digits
     }
 
     // MARK: - Network
 
-    static func lookup(_ barcode: String, usdaKey: String?) async -> Outcome {
+    static func lookup(_ barcode: String, usdaKey: String?, session: URLSession = session) async -> Outcome {
         // UI tests use a fixed answer instead of the internet, so they're reliable.
         if TestArguments.all.contains("-stubFoodLookup") {
             return stubbedOutcome(barcode)
         }
-        var reachedAnyone = false
+        var isKnownMissing = false, reachedAnyone = false
 
         // One at a time, in order: when USDA is used it's preferred, so it goes first.
         for source in sources(usdaKey: usdaKey) {
             let outcome = switch source {
-            case .usda: await fetchUSDA(barcode, key: personalKey(usdaKey) ?? "")
-            default: await fetchOpenFoodFacts(barcode)
+            case .usda: await fetchUSDA(barcode, key: personalKey(usdaKey) ?? "", session: session)
+            default: await fetchOpenFoodFacts(barcode, session: session)
             }
             switch outcome {
             case .success(let result?): return .found(result)
-            case .success(nil): reachedAnyone = true
-            case .failure: break
+            case .success(nil): isKnownMissing = true
+            case .failure(let error): if !isConnectionProblem(error) { reachedAnyone = true }
             }
         }
-        return reachedAnyone ? .notFound : .offline
+        return isKnownMissing ? .notFound : reachedAnyone ? .unavailable : .offline
+    }
+
+    // False when a database did answer, but with an error or something unreadable.
+    nonisolated private static func isConnectionProblem(_ error: Error) -> Bool {
+        let badAnswers: Set<URLError.Code> = [
+            .badServerResponse, .cannotParseResponse, .cannotDecodeRawData, .cannotDecodeContentData,
+            .dataLengthExceedsMaximum, .httpTooManyRedirects, .redirectToNonExistentLocation, .zeroByteResource,
+        ]
+        return (error as? URLError).map { !badAnswers.contains($0.code) } ?? false
     }
 
     // Nothing about a lookup is written to the phone: no cache, no cookies.
-    private static let session: URLSession = {
+    nonisolated static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieAcceptPolicy = .never
@@ -130,14 +160,22 @@ enum FoodLookup {
         return request
     }
 
-    private static func fetchUSDA(_ barcode: String, key: String) async -> Result<FoodLookupResult?, Error> {
-        await fetch(usdaRequest(barcode, key: key)) { data in
+    private static func fetchUSDA(_ barcode: String, key: String, session: URLSession) async -> Result<FoodLookupResult?, Error> {
+        await fetch(usdaRequest(barcode, key: key), session: session) { data in
             try parseUSDA(data, barcode: barcode)
         }
     }
 
-    private static func fetchOpenFoodFacts(_ barcode: String) async -> Result<FoodLookupResult?, Error> {
+    private static func fetchOpenFoodFacts(_ barcode: String, session: URLSession) async -> Result<FoodLookupResult?, Error> {
         let digits = barcode.filter(\.isNumber)
+        let answer = await fetchOpenFoodFacts(digits: digits, session: session)
+        // It keeps the short and long forms of a barcode as separate products.
+        let long = longForm(digits)
+        guard long != digits, case .success(nil) = answer else { return answer }
+        return await fetchOpenFoodFacts(digits: long, session: session)
+    }
+
+    private static func fetchOpenFoodFacts(digits: String, session: URLSession) async -> Result<FoodLookupResult?, Error> {
         // `quantity` (e.g. "18 oz (510 g)") must be requested for `product_quantity` to be sent.
         let fields = "product_name,brands,quantity,serving_quantity,serving_quantity_unit,product_quantity,product_quantity_unit,nutriments"
         guard let url = URL(string: "https://world.openfoodfacts.org/api/v2/product/\(digits).json?fields=\(fields)") else {
@@ -146,16 +184,18 @@ enum FoodLookup {
         var request = URLRequest(url: url)
         // Open Food Facts asks apps to identify themselves.
         request.setValue("PantryPing/1.0 (iOS app)", forHTTPHeaderField: "User-Agent")
-        return await fetch(request) { data in
-            try parseOpenFoodFacts(data, barcode: barcode)
+        return await fetch(request, session: session) { data in
+            try parseOpenFoodFacts(data, barcode: digits)
         }
     }
 
     // `await` pauses here until the server answers, without freezing the screen.
-    private static func fetch(_ request: URLRequest,
+    private static func fetch(_ request: URLRequest, session: URLSession,
                               parse: (Data) throws -> FoodLookupResult?) async -> Result<FoodLookupResult?, Error> {
         do {
-            let (data, response) = try await session.data(for: request)
+            // Returns as soon as the answer starts. Whatever isn't read below is never downloaded.
+            let (bytes, response) = try await session.bytes(for: request)
+            defer { bytes.task.cancel() }
             if let http = response as? HTTPURLResponse, http.statusCode == 404 {
                 return .success(nil)
             }
@@ -163,13 +203,24 @@ enum FoodLookup {
                 // e.g. 429 "too many requests": try the next database.
                 return .failure(URLError(.badServerResponse))
             }
-            guard data.count <= maximumResponseBytes else {
+            guard response.expectedContentLength <= maximumResponseBytes else {
                 return .failure(URLError(.dataLengthExceedsMaximum))
             }
-            return .success(try parse(data))
+            return .success(try parse(try await read(bytes)))
         } catch {
             return .failure(error)
         }
+    }
+
+    // Stops at the size limit. `@concurrent`: away from the screen's thread, one byte at a time.
+    @concurrent
+    nonisolated private static func read(_ bytes: URLSession.AsyncBytes) async throws -> Data {
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < maximumResponseBytes else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
+        return data
     }
 
     private static func stubbedOutcome(_ barcode: String) -> Outcome {
@@ -208,8 +259,10 @@ enum FoodLookup {
     // size, so one serving = value × servingSize ÷ 100. Only the label's own numbers are used.
     nonisolated static func parseUSDA(_ data: Data, barcode: String) throws -> FoodLookupResult? {
         let search = try JSONDecoder().decode(USDASearch.self, from: data)
+        // `foods` is always there, empty when nothing matched.
+        guard let foods = search.foods else { throw URLError(.cannotParseResponse) }
         let wanted = canonical(barcode)
-        guard let food = search.foods?.first(where: { canonical($0.gtinUpc ?? "") == wanted }) else {
+        guard let food = foods.first(where: { canonical($0.gtinUpc ?? "") == wanted }) else {
             return nil
         }
 
@@ -275,7 +328,9 @@ enum FoodLookup {
 
     nonisolated static func parseOpenFoodFacts(_ data: Data, barcode: String) throws -> FoodLookupResult? {
         let response = try JSONDecoder().decode(OFFResponse.self, from: data)
-        guard response.status == 1, let product = response.product,
+        // `status` is always there: 1 for a product, 0 for none.
+        guard let status = response.status else { throw URLError(.cannotParseResponse) }
+        guard status == 1, let product = response.product,
               let rawName = product.product_name, !cleaned(rawName).isEmpty else {
             return nil
         }

@@ -194,7 +194,7 @@ struct ScanBarcodeView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    // Product barcodes (EAN-8, UPC-A, EAN-13, GTIN-14) are 8, 12, 13, or 14 digits.
+    // Product barcodes (EAN-8, UPC-E, UPC-A, EAN-13, GTIN-14) are 8, 12, 13, or 14 digits.
     private static let barcodeLengths: Set<Int> = [8, 12, 13, 14]
 
     private func handle(_ rawCode: String) {
@@ -230,6 +230,8 @@ struct ScanBarcodeView: View {
                 route = .newProduct(nil, barcode: code)
             case .offline:
                 message = "Couldn't reach the food databases. Check your connection, or add the item by hand."
+            case .unavailable:
+                message = "The food databases can't answer right now. Try again later, or add the item by hand."
             }
         }
     }
