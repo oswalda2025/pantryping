@@ -46,6 +46,7 @@ final class ChangeSaver {
             noteSuccess()
             return true
         } catch {
+            if !hasUnsavedFailure { logStorageFailure("save failed", error) }
             // Alert once per run of failures, not on every quiet retry.
             if !hasUnsavedFailure { needsAlert = true }
             hasUnsavedFailure = true

@@ -148,6 +148,7 @@ enum DatabaseLoader {
         // Checked before anything else holds the file. SwiftData opens a damaged file without
         // complaint, then crashes or shows an empty kitchen when it reaches the bad page.
         if !configuration.isStoredInMemoryOnly && isDamaged(storeAt: configuration.url) {
+            logStorageFailure("database damaged")
             return temporaryContainer(schema: schema, insteadOf: configuration.url, because: .damaged)
         }
         // `do`/`catch` handles code that can fail (`try`).
@@ -156,6 +157,7 @@ enum DatabaseLoader {
                                       configurations: configuration)
         } catch {
             // Don't touch the file: the problem may be temporary or fixed by an update.
+            logStorageFailure("database did not open", error)
             let isFull = freeBytes(configuration.url).map { $0 < almostFull } ?? false
             return temporaryContainer(schema: schema, insteadOf: configuration.url,
                                       because: isFull ? .storageFull : .other)
