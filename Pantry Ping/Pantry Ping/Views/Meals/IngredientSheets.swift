@@ -27,9 +27,7 @@ struct IngredientPickerSheet: View {
 
     // Soonest-expiring first, narrowed by the search field.
     private var sortedPackages: [GroceryItem] {
-        let matching = searchText.isEmpty
-            ? packages
-            : packages.filter { $0.displayName.localizedStandardContains(searchText) }
+        let matching = packages.filter { $0.displayName.matches(search: searchText) }
         return GroceryItem.sortedByUrgency(matching, now: now)
     }
 
@@ -71,7 +69,7 @@ struct IngredientPickerSheet: View {
                 if fromKitchen {
                     Section {
                         if sortedPackages.isEmpty {
-                            Text(searchText.isEmpty ? "Nothing in your kitchen yet." : "No matches in your kitchen.")
+                            Text(searchText.searchTerm.isEmpty ? "Nothing in your kitchen yet." : "No matches in your kitchen.")
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(sortedPackages) { package in

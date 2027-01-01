@@ -173,7 +173,7 @@ struct HomeView: View {
 
     private func matchesFilters(_ item: GroceryItem) -> Bool {
         let matchesLocation = locationFilter == nil || item.storageLocation == locationFilter
-        let matchesSearch = searchText.isEmpty || item.displayName.localizedStandardContains(searchText)
+        let matchesSearch = item.displayName.matches(search: searchText)
         return matchesLocation && matchesSearch
     }
 
@@ -212,7 +212,7 @@ struct HomeView: View {
 
     @ViewBuilder
     private var noMatches: some View {
-        if searchText.isEmpty {
+        if searchText.searchTerm.isEmpty {
             ContentUnavailableView(
                 "Nothing in the \(locationFilter?.displayName ?? "kitchen")",
                 systemImage: "tray",
