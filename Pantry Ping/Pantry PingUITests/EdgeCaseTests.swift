@@ -34,7 +34,7 @@ final class EdgeCaseTests: PantryPingUITestCase {
         XCTAssertFalse(save.isEnabled)
 
         type(XCUIKeyboardKey.delete.rawValue + "0.5", into: app.textFields["Amount"])
-        XCTAssertTrue(element(containing: "Leaves 0.5 pieces").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(containing: regional("Leaves 0.5 pieces")).waitForExistence(timeout: 5))
         XCTAssertTrue(element(containing: "Nutrition not entered for this item").exists)
         XCTAssertTrue(save.isEnabled)
         keepScreenshot(named: "Use some with missing macros")

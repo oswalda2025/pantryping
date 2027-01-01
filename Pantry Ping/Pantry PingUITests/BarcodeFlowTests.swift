@@ -38,7 +38,7 @@ final class BarcodeFlowTests: PantryPingUITestCase {
         // 510 g box of 39 g servings.
         let cheerios = row("Cheerios")
         XCTAssertTrue(cheerios.waitForExistence(timeout: 10))
-        XCTAssertTrue(cheerios.label.contains("510 g · 13.08 servings"), "Row label was: \(cheerios.label)")
+        XCTAssertTrue(cheerios.label.contains(regional("510 g · 13.08 servings")), "Row label was: \(cheerios.label)")
 
         // The purchase date was never entered, so it says so instead of showing today.
         tap(cheerios, until: app.buttons["Use Some"])

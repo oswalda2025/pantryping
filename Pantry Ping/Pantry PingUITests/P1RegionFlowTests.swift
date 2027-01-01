@@ -22,7 +22,7 @@ final class P1RegionFlowTests: PantryPingUITestCase {
         tap(app.buttons["Serving & Nutrition"].firstMatch, until: app.textFields["Serving size"])
         type("62,5", into: app.textFields["Serving size"])
         type("1350,5", into: app.textFields["Calories"])
-        scrollTo(app.textFields["Package size"])
+        reach(app.textFields["Package size"])
         type("1500", into: app.textFields["Package size"])
         app.navigationBars["New Item"].buttons["Save"].tap()
         tap(row("Flour"), until: app.buttons["Use Some"])

@@ -50,7 +50,7 @@ final class P2QualityFlowTests: PantryPingUITestCase {
         choose("g", inPicker: picker("Unit"))
         replaceOneDigit(in: app.textFields["Amount"], with: "150")
         app.navigationBars["Eat Chili"].buttons["Save"].tap()
-        XCTAssertTrue(element(containing: "2.5 portions · 250 g").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(containing: regional("2.5 portions · 250 g")).waitForExistence(timeout: 5))
     }
 
     func testAFinishedMealCanBeBroughtBackAtOnce() {

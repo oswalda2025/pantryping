@@ -34,6 +34,7 @@ final class PantryPingFlowTests: PantryPingUITestCase {
         let stepper = app.steppers.firstMatch
         scrollTo(stepper)
         stepper.buttons["Increment"].tap()
+        reach(element(containing: "Adds 2 separate items"))
         XCTAssertTrue(element(containing: "Adds 2 separate items").waitForExistence(timeout: 5))
         let longShelfLife = app.buttons["3 months+"]
         scrollTo(longShelfLife)
@@ -88,7 +89,8 @@ final class PantryPingFlowTests: PantryPingUITestCase {
     func testFreezeMovesItemToFreezer() {
         loadSamples()
         search("Yogurt")
-        tap(row("Greek Yogurt"), until: app.buttons["Freeze"])
+        tap(row("Greek Yogurt"), until: app.buttons["Use Some"])
+        reach(app.buttons["Freeze"])
         let sheetBar = app.navigationBars["Freeze Greek Yogurt"]
         tap(app.buttons["Freeze"], until: sheetBar)
         keepScreenshot(named: "Freeze sheet")

@@ -62,12 +62,12 @@ final class ModeAndCorrectionFlowTests: PantryPingUITestCase {
 
         // Half of the 279 g left. It's at the top, which may be scrolled out of view.
         // The whole text, because History mentions "139.5 g" too.
-        let amountLeft = element(containing: "139.5 g · 2.25 servings left")
+        let amountLeft = element(containing: regional("139.5 g · 2.25 servings left"))
         scrollUpTo(amountLeft)
         XCTAssertTrue(amountLeft.waitForExistence(timeout: 10))
         let history = app.staticTexts["History"]
         scrollTo(history)
-        XCTAssertTrue(element(containing: "about 139.5 g").exists, "Estimated uses are labeled as estimates")
+        XCTAssertTrue(element(containing: regional("about 139.5 g")).exists, "Estimated uses are labeled as estimates")
     }
 
     func testSwitchingModesHidesAndRestoresNutritionWithoutLosingIt() {
@@ -110,7 +110,7 @@ final class ModeAndCorrectionFlowTests: PantryPingUITestCase {
         keepScreenshot(named: "Correct amount")
         app.navigationBars["Correct Amount"].buttons["Save"].tap()
 
-        XCTAssertTrue(element(containing: "200 g · 3.23 servings left").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(containing: regional("200 g · 3.23 servings left")).waitForExistence(timeout: 10))
         let history = app.staticTexts["History"]
         scrollTo(history)
         XCTAssertTrue(element(containing: "Amount corrected").exists)
@@ -148,6 +148,7 @@ final class ModeAndCorrectionFlowTests: PantryPingUITestCase {
         loadSamples()
         let milk = row("Milk")
         XCTAssertTrue(milk.waitForExistence(timeout: 5))
+        reach(milk)
         milk.swipeRight()
         tap(app.buttons["Used Up"], until: app.buttons["Undo"])
         app.buttons["Undo"].tap()

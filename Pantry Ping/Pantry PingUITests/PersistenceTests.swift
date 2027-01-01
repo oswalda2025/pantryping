@@ -44,7 +44,14 @@ final class PersistenceTests: PantryPingUITestCase {
         let reopened = row("Quaker Protein Granola")
         XCTAssertTrue(reopened.waitForExistence(timeout: 10))
         XCTAssertTrue(reopened.label.contains("248 g · 4 servings"), "Row label was: \(reopened.label)")
-        tap(app.buttons["Log"].firstMatch, until: element(containing: "Quaker Protein Granola"))
+        // Return closes the search keyboard, which on a small screen covers the tab bar.
+        app.searchFields.firstMatch.typeText("\n")
+        tap(app.buttons["Log"].firstMatch, until: app.navigationBars["Food Log"])
+        // Both uses are still logged: the sample's 31 g and the 31 g entered before the restart.
+        let logged = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@",
+                                                          "Quaker Protein Granola", "31 g"))
+        XCTAssertTrue(logged.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(logged.count, 2)
         keepScreenshot(named: "Food log after restart")
     }
 }

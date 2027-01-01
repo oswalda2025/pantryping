@@ -40,6 +40,32 @@ class PantryPingUITestCase: XCTestCase {
         XCTFail("\(expected) never appeared after tapping \(button)")
     }
 
+    // Drags slowly until `element` is clear of the bars at the top and bottom. On a small screen
+    // "hittable" isn't enough: the tab bar or the keyboard can take the tap meant for it.
+    // The drag is at the left edge, so it can't press a control or open a row.
+    func reach(_ element: XCUIElement) {
+        for _ in 0..<25 {
+            let frame = element.exists ? element.frame : .zero
+            if frame.height > 0 && frame.minY > 110 && frame.maxY < app.frame.height - 190 { return }
+            let up = frame.height == 0 || frame.minY > 110
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: up ? 0.6 : 0.4))
+                .press(forDuration: 0.05,
+                       thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: up ? 0.4 : 0.6)),
+                       withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTFail("\(element) couldn't be brought clear of the bars")
+    }
+
+    // The tests are written with US numbers and dates. A run with "-testRegion DE" (the app
+    // stays in English) shows German ones. Spelled out here, not asked of the formatter the
+    // app itself uses.
+    var isGermanRegion: Bool { Locale.current.region?.identifier == "DE" }
+
+    // "4.5 servings" as the region writes it.
+    func regional(_ text: String) -> String {
+        isGermanRegion ? text.replacingOccurrences(of: ".", with: ",") : text
+    }
+
     // Scrolls down until `element` is on screen (lists only create visible rows).
     func scrollTo(_ element: XCUIElement, maxSwipes: Int = 8) {
         var swipes = 0
