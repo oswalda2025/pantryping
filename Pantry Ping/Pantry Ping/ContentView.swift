@@ -44,6 +44,8 @@ struct ContentView: View {
 
     // True while changes are waiting because a save failed.
     @State private var hasUnsavedFailure = false
+    // Mirrors `ChangeSaver.recoveries`, so that a change in it reschedules reminders.
+    @State private var saveRecoveries = ChangeSaver.shared.recoveries
 
     // Plain copies of what reminders need. When any name, date, or date source changes,
     // this array changes, and the `.task(id:)` below reschedules everything.
@@ -71,6 +73,11 @@ struct ContentView: View {
                 Label("Temporary kitchen: changes won't be saved.", systemImage: "exclamationmark.triangle.fill")
                     .padding(.vertical, 8)
                     .noticeStyle()
+            } else if hasUnsavedFailure {
+                // The alert can be answered "Not Now"; this stays until a save works.
+                Label("Changes not saved. Free up space and keep Pantry Ping open.", systemImage: "exclamationmark.triangle.fill")
+                    .padding(.vertical, 8)
+                    .noticeStyle()
             }
             tabs
         }
@@ -84,9 +91,11 @@ struct ContentView: View {
         }
         .alert("Saved Data Couldn't Be Opened", isPresented: $isShowingDatabaseProblem) {
             Button("Keep My Data", role: .cancel) {}
-            Button("Start Fresh…", role: .destructive) { isConfirmingFreshStart = true }
+            if DatabaseLoader.problem.offersFreshStart {
+                Button("Start Fresh…", role: .destructive) { isConfirmingFreshStart = true }
+            }
         } message: {
-            Text("Nothing has been deleted. Pantry Ping will try again next time it opens — an app update may fix this. Until then, changes you make won't be saved.")
+            Text(DatabaseLoader.problem.message)
         }
         .alert("Start Fresh?", isPresented: $isConfirmingFreshStart) {
             Button("Cancel", role: .cancel) {}
@@ -114,7 +123,7 @@ struct ContentView: View {
                 // automatic save if iOS closes it in the background.
                 ChangeSaver.shared.save(modelContext)
             }
-            hasUnsavedFailure = ChangeSaver.shared.hasUnsavedFailure
+            noteSaveResult()
         }
         // Saves changes from every screen within about a second, and says so if that fails.
         .task {
@@ -133,7 +142,7 @@ struct ContentView: View {
         // (groceries edited, reminders toggled, a new day, or a save that works after one failed)
         // — cancelling any older run.
         .task(id: ReminderSchedule(items: reminderItems, enabled: remindersEnabled, now: now,
-                                   onboarded: hasCompletedOnboarding, hasUnsavedFailure: hasUnsavedFailure)) {
+                                   onboarded: hasCompletedOnboarding, saveRecoveries: saveRecoveries)) {
             await updateReminders()
         }
     }
@@ -180,7 +189,12 @@ struct ContentView: View {
 
     private func saveChanges() {
         ChangeSaver.shared.saveAutomatically(modelContext)
+        noteSaveResult()
+    }
+
+    private func noteSaveResult() {
         hasUnsavedFailure = ChangeSaver.shared.hasUnsavedFailure
+        saveRecoveries = ChangeSaver.shared.recoveries
     }
 
     // The food reminders are about: always the real kitchen's, even while the samples are showing.
@@ -224,7 +238,7 @@ private struct ReminderSchedule: Equatable {
     let enabled: Bool
     let now: Date
     let onboarded: Bool
-    let hasUnsavedFailure: Bool
+    let saveRecoveries: Int
 }
 
 #Preview {

@@ -81,7 +81,6 @@ struct UseByDateSheet: View {
                 Section {
                     Label(guidance, systemImage: "info.circle")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
                     if keepsPassedDate {
                         Label("Its date has already passed. Freezing doesn't reset food, so the date is kept.",
                               systemImage: "exclamationmark.triangle")
@@ -91,7 +90,7 @@ struct UseByDateSheet: View {
                         Label("Its date has passed. \(StorageGuidance.cookingWarning)",
                               systemImage: "exclamationmark.triangle")
                             .font(.callout)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.warningText)
                     }
                 }
 

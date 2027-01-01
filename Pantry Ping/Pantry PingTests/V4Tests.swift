@@ -75,6 +75,8 @@ struct MigrationV3Tests {
             try context.save()
         }
 
+        #expect(DatabaseLoader.health(ofStoreAt: url) == .healthy, "an old store is not damaged")
+
         // 2. Open it with the current schema and migration plan.
         let container = try ModelContainer(for: Schema(versionedSchema: CurrentSchema.self),
                                            migrationPlan: PantryPingMigrationPlan.self,

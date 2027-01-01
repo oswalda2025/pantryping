@@ -126,10 +126,7 @@ enum ExpirationReminders {
         // the four relevant days per item instead of scanning the whole 60-day window.
         var itemsByDayOffset: [Int: [(item: ReminderItem, daysLeft: Int)]] = [:]
         for item in items {
-            let expirationDay = calendar.startOfDay(for: item.expirationDate)
-            // Count calendar days, not seconds / 86400: a DST change makes some days
-            // 23 or 25 hours long, which would break the division.
-            guard let expiryOffset = calendar.dateComponents([.day], from: today, to: expirationDay).day else {
+            guard let expiryOffset = ExpirationStatus.daysRemaining(until: item.expirationDate, now: now, calendar: calendar) else {
                 continue
             }
             for daysLeft in leadDays {
@@ -234,8 +231,8 @@ enum ExpirationReminders {
     // (e.g. for an item that was just finished).
     private static var latestReschedule: Task<Void, Never>?
 
-    /// Replaces all of our pending reminders with a fresh plan.
-    /// Always removes first, so turning reminders off (or losing permission) clears them.
+    /// Brings our pending reminders in line with a fresh plan.
+    /// Turning reminders off (or losing permission) clears them.
     static func reschedule(for items: [ReminderItem], enabled: Bool,
                            center: any ReminderCenter = UNUserNotificationCenter.current()) async {
         let previous = latestReschedule
@@ -259,23 +256,28 @@ enum ExpirationReminders {
         }
     }
 
-    /// Removes our pending reminders and nothing else.
-    private static func removePending(from center: any ReminderCenter) async {
+    /// Removes our pending reminders, except those in `keeping`, and nothing else.
+    private static func removePending(from center: any ReminderCenter, keeping: Set<String> = []) async {
         let ours = await center.pendingNotificationRequests()
             .map(\.identifier)
-            .filter { $0.hasPrefix(identifierPrefix) }
+            .filter { $0.hasPrefix(identifierPrefix) && !keeping.contains($0) }
         center.removePendingNotificationRequests(withIdentifiers: ours)
     }
 
     private static func performReschedule(for items: [ReminderItem], enabled: Bool, center: any ReminderCenter) async {
-        await removePending(from: center)
+        var planned: [PlannedReminder] = []
+        if enabled {
+            let status = await center.authorizationStatus()
+            if status == .authorized || status == .provisional || status == .ephemeral {
+                planned = plan(for: items, now: Date(), calendar: .current)
+            }
+        }
+        // Only what is no longer planned is removed. iOS replaces a request that has the same
+        // identifier, so stopping halfway never leaves food without a reminder.
+        await removePending(from: center, keeping: Set(planned.map(\.identifier)))
         await cleanUpDelivered(for: items, enabled: enabled, center: center)
 
-        guard enabled else { return }
-        let status = await center.authorizationStatus()
-        guard status == .authorized || status == .provisional || status == .ephemeral else { return }
-
-        for reminder in plan(for: items, now: Date(), calendar: .current) {
+        for reminder in planned {
             let content = UNMutableNotificationContent()
             content.title = reminder.title
             content.body = reminder.body

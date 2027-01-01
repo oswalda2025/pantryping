@@ -149,7 +149,7 @@ struct MealRow: View {
         if meal.status == .active {
             FreshnessText(text: meal.freshnessText(now: now))
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(status == .expired ? .red : status == .urgent ? .orange : .secondary)
+                .foregroundStyle(status == .expired ? Color.dangerText : status == .urgent ? .warningText : .secondary)
         }
     }
 }

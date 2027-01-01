@@ -21,11 +21,14 @@ struct ScanBarcodeView: View {
     @State private var usdaKey = USDAKeyStore.shared.read()
 
     @State private var typedCode = ""
+    @FocusState private var isTyping: Bool
     @State private var isLookingUp = false
     @State private var lookupTask: Task<Void, Never>?
     // Where to go once the barcode is resolved. Setting it pushes the next screen.
     @State private var route: Route?
     @State private var message: String?
+    // A barcode no database could answer for, offered for adding by hand.
+    @State private var unansweredCode: String?
     @State private var camera = CameraState.checking
     // The flashlight, for scanning in a dark cupboard. Only offered while the camera runs.
     @State private var isTorchOn = false
@@ -84,6 +87,7 @@ struct ScanBarcodeView: View {
                 AdaptiveStack {
                     TextField("Barcode number", text: $typedCode)
                         .keyboardType(.numberPad)
+                        .focused($isTyping)
                         .accessibilityLabel("Barcode number")
                     Button("Look Up") { handle(typedCode.filter(\.isNumber)) }
                         .disabled(typedCode.filter(\.isNumber).count < 8 || isLookingUp)
@@ -104,7 +108,11 @@ struct ScanBarcodeView: View {
 
             if let message {
                 Section {
-                    Text(message).foregroundStyle(.orange)
+                    Text(message).foregroundStyle(Color.warningText)
+                    // Keeps the barcode, so the next scan of this food finds it.
+                    if let code = unansweredCode {
+                        Button("Add by Hand") { route = .newProduct(nil, barcode: code) }
+                    }
                 }
             }
         }
@@ -204,15 +212,21 @@ struct ScanBarcodeView: View {
         let code = trimmed
         guard Self.barcodeLengths.contains(code.count), !isLookingUp, route == nil else {
             if !Self.barcodeLengths.contains(code.count) && !code.isEmpty {
+                unansweredCode = nil
                 message = "That doesn't look like a product barcode. They have 8, 12, 13, or 14 digits."
             }
             return
         }
         message = nil
+        unansweredCode = nil
+        // The keyboard would sit over the answer, and taps there wouldn't arrive.
+        isTyping = false
 
-        // Already saved? Buying again needs no lookup at all.
+        // Already saved? Buying again needs no lookup at all. The exact barcode wins over one
+        // that only matches once zeros and short forms are evened out.
         let canonical = FoodLookup.canonical(code)
-        if let saved = products.first(where: { $0.barcode.map(FoodLookup.canonical) == canonical }) {
+        if let saved = products.first(where: { $0.barcode == code })
+            ?? products.first(where: { $0.barcode.map(FoodLookup.canonical) == canonical }) {
             route = .buyAgain(saved)
             return
         }
@@ -229,8 +243,10 @@ struct ScanBarcodeView: View {
             case .notFound:
                 route = .newProduct(nil, barcode: code)
             case .offline:
+                unansweredCode = code
                 message = "Couldn't reach the food databases. Check your connection, or add the item by hand."
             case .unavailable:
+                unansweredCode = code
                 message = "The food databases can't answer right now. Try again later, or add the item by hand."
             }
         }

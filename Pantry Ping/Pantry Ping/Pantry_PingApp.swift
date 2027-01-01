@@ -5,6 +5,7 @@
 //  Created by Dhiren Oswal on 22/09/26.
 //
 
+import SQLite3
 import SwiftUI
 import SwiftData
 import UserNotifications
@@ -77,13 +78,35 @@ struct KitchenRoot: View {
 }
 
 // Opens the database, upgrading older versions through the migration plan.
-// If the saved database can't be opened (for example, a future update with a migration
-// bug, or a full disk), the app must neither crash nor hide the user's data. It leaves the
-// file exactly as it is, runs on a temporary in-memory database, and asks the user.
-// A later fixed update will then open the untouched data normally.
+// If the saved database can't be opened or is damaged (a future update with a migration bug,
+// a full disk, a bad page in the file), the app must neither crash nor hide the user's data.
+// It leaves the file exactly as it is, runs on a temporary in-memory database, and asks the user.
 enum DatabaseLoader {
-    // Set when the saved database couldn't be opened this launch.
+    // Why the saved database couldn't be used. It decides what the user is told and offered.
+    enum Problem: Equatable {
+        case damaged, storageFull, other
+
+        var message: String {
+            switch self {
+            case .damaged:
+                "Part of your saved data is damaged. It has been left as it is, and nothing has been deleted. Changes you make now won't be saved. Start Fresh sets the damaged data aside in a backup file and starts an empty kitchen."
+            case .storageFull:
+                "Your iPhone is almost full. Your saved data hasn't been changed. Free up some space, then open Pantry Ping again. Until then, changes you make won't be saved."
+            case .other:
+                "Your saved data hasn't been changed, and nothing has been deleted. Close Pantry Ping and open it again. If this keeps happening, an app update may fix it. Until then, changes you make won't be saved."
+            }
+        }
+
+        // Only for damage that's certain. Otherwise setting the data aside would hide good food.
+        var offersFreshStart: Bool { self == .damaged }
+    }
+
+    // Set when the saved database couldn't be used this launch.
     private(set) static var failedStoreURL: URL?
+    private(set) static var problem = Problem.other
+
+    // Below this much free space, a database that won't open is put down to the full iPhone.
+    static let almostFull = 100_000_000
 
     static func makeContainer(arguments: [String]) -> ModelContainer {
         let schema = Schema(versionedSchema: CurrentSchema.self)
@@ -119,22 +142,135 @@ enum DatabaseLoader {
     }
 
     // Separate so tests can point it at a deliberately broken file.
-    static func openOrRecover(schema: Schema, configuration: ModelConfiguration) -> ModelContainer {
+    static func openOrRecover(schema: Schema, configuration: ModelConfiguration,
+                              freeBytes: (URL) -> Int? = freeBytes(near:),
+                              health: (URL) -> Health = { health(ofStoreAt: $0) }) -> ModelContainer {
         failedStoreURL = nil
+        let url = configuration.url
+        // A full iPhone, if it is one, explains better than anything else why reading failed.
+        func problemUnlessFull() -> Problem { freeBytes(url).map { $0 < almostFull } == true ? .storageFull : .other }
+        // Checked before anything else holds the file. SwiftData opens a damaged file without
+        // complaint, then crashes or shows an empty kitchen when it reaches the bad page.
+        switch configuration.isStoredInMemoryOnly ? .notChecked : health(url) {
+        case .damaged:
+            logStorageFailure("database damaged")
+            return temporaryContainer(schema: schema, insteadOf: url, because: .damaged)
+        case .unconfirmed:
+            logStorageFailure("database could not be verified")
+            return temporaryContainer(schema: schema, insteadOf: url, because: problemUnlessFull())
+        case .healthy, .notChecked:
+            break
+        }
         // `do`/`catch` handles code that can fail (`try`).
         do {
             return try ModelContainer(for: schema, migrationPlan: PantryPingMigrationPlan.self,
                                       configurations: configuration)
         } catch {
             // Don't touch the file: the problem may be temporary or fixed by an update.
-            failedStoreURL = configuration.url
-            do {
-                return try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-            } catch {
-                // Even an in-memory database failed, which means the app itself is broken.
-                fatalError("Could not create the Pantry Ping database: \(error)")
+            logStorageFailure("database did not open", error)
+            return temporaryContainer(schema: schema, insteadOf: url, because: problemUnlessFull())
+        }
+    }
+
+    private static func temporaryContainer(schema: Schema, insteadOf url: URL, because reason: Problem) -> ModelContainer {
+        failedStoreURL = url
+        problem = reason
+        do {
+            return try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        } catch {
+            // Even an in-memory database failed, which means the app itself is broken.
+            fatalError("Could not create the Pantry Ping database: \(error)")
+        }
+    }
+
+    // What could be learned about a database file.
+    enum Health: Equatable {
+        case healthy, damaged
+        // Something looks wrong, but it can't be told apart from a disk that won't read.
+        case unconfirmed
+        // The check couldn't run (no file yet, busy, locked, no room): opening it will tell.
+        case notChecked
+    }
+
+    // A failed read makes SQLite report damage that isn't there, so "damaged" needs proof:
+    // the same report twice, from a file that can be read from end to end.
+    // shortcut: every launch reads the whole file, photos (up to 100 KB each) included. Whole
+    // cold launch in a Mac simulator: about 1.7 s for 150 MB, 12 s for 600 MB (6,000 photos),
+    // much of it not this check. Check off the main thread, or less often, if real kitchens
+    // get that big.
+    static func health(ofStoreAt url: URL, vfs: String? = nil,
+                       isReadable: (URL) -> Bool = readsCompletely) -> Health {
+        // Reading the file straight through first makes the check, which jumps around in it,
+        // much faster on a cold launch. The answer doesn't matter here.
+        _ = isReadable(url)
+        let first = quickCheck(url, vfs: vfs)
+        guard case .damage = first else { return first == .ok ? .healthy : .notChecked }
+        // Between the two checks: a disk that is failing through both fails this as well.
+        let readable = isReadable(url)
+        let second = quickCheck(url, vfs: vfs)
+        if second == .ok { return .healthy }
+        return readable && second == first ? .damaged : .unconfirmed
+    }
+
+    private enum CheckResult: Equatable {
+        case ok, notRun
+        case damage(String)
+    }
+
+    // SQLite's own check of every page, on a read-only connection so the file can't change.
+    private static func quickCheck(_ url: URL, vfs: String?) -> CheckResult {
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        // Apple's SQLite can't open read-only without a "-wal" file. With none there is nothing
+        // pending, so the main file can be read as it stands ("immutable"). A "-journal" file is
+        // pending too: ignoring it would show a half-written file.
+        let hasPending = ["-wal", "-journal"].contains { FileManager.default.fileExists(atPath: url.path + $0) }
+        let name = url.absoluteString + (hasPending ? "" : "?immutable=1")
+        guard sqlite3_open_v2(name, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, vfs) == SQLITE_OK else { return .notRun }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        var result = sqlite3_prepare_v2(database, "PRAGMA quick_check(1)", -1, &statement, nil)
+        if result == SQLITE_OK {
+            result = sqlite3_step(statement)
+            if result == SQLITE_ROW {
+                let report = sqlite3_column_text(statement, 0).map { String(cString: $0) } ?? ""
+                return report == "ok" ? .ok : .damage(report)
             }
         }
+        if result == SQLITE_CORRUPT || result == SQLITE_NOTADB { return .damage("code \(result)") }
+        // A plain "error" means many things. It is damage only when the file itself shows why.
+        return result == SQLITE_ERROR && hasUnknownSchemaFormat(url) ? .damage("schema format") : .notRun
+    }
+
+    // Byte 47 of the header is the schema format, and no SQLite reads one above 4
+    // (sqlite.org/fileformat2.html). A file that can't be read here proves nothing.
+    private static func hasUnknownSchemaFormat(_ url: URL) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 48), header.count == 48 else { return false }
+        return header[47] > 4
+    }
+
+    // Whether every byte of the database and its "-wal" file can be read. Run ahead of the check,
+    // and again as proof when the check complains.
+    nonisolated static func readsCompletely(_ url: URL) -> Bool {
+        ["", "-wal"].allSatisfy { suffix in
+            let path = url.path + suffix
+            if !suffix.isEmpty && !FileManager.default.fileExists(atPath: path) { return true }
+            do {
+                let file = try FileHandle(forReadingFrom: URL(filePath: path))
+                defer { try? file.close() }
+                while try autoreleasepool(invoking: { try file.read(upToCount: 1 << 20)?.isEmpty == false }) {}
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
+    nonisolated static func freeBytes(near url: URL) -> Int? {
+        try? url.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityKey])
+            .volumeAvailableCapacity
     }
 
     // Only when the user chooses "Start Fresh": the unreadable file is renamed (never deleted),
@@ -153,7 +289,7 @@ enum DatabaseLoader {
         case partlyMoved
     }
 
-    // Renames the store and its companion files (-wal, -shm) to "…-unreadable-<time>".
+    // Renames the store and its companion files (-wal, -shm, -journal) to "…-unreadable-<time>".
     // The companions hold the newest changes, and a new database would wipe a -wal file left
     // behind by an old one. So the main file goes last (nothing new is created while it's still
     // there), and if any move fails, the earlier ones are undone.
@@ -163,7 +299,7 @@ enum DatabaseLoader {
         let backup = URL(fileURLWithPath: url.path + "-unreadable-\(stamp)")
         var moved: [(from: URL, to: URL)] = []
         do {
-            for suffix in ["-wal", "-shm", ""] {
+            for suffix in ["-journal", "-wal", "-shm", ""] {
                 let source = URL(fileURLWithPath: url.path + suffix)
                 // A missing companion is normal. A missing main file isn't: there'd be no backup.
                 guard fileManager.fileExists(atPath: source.path) || suffix.isEmpty else { continue }

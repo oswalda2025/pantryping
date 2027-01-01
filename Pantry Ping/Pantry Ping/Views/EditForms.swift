@@ -92,7 +92,7 @@ struct EditPackageView: View {
                     if hasUseByDate && hasPurchaseDate
                         && Calendar.current.startOfDay(for: useByDate) < Calendar.current.startOfDay(for: purchaseDate) {
                         Text("The use-by date is before the purchase date — double-check it.")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.warningText)
                     } else if item.expirationSource == .suggested {
                         Text("The current date is a suggestion from general guidance. Changing it makes it your own date.")
                     }
@@ -175,7 +175,7 @@ struct EditProductView: View {
                         Label("With this serving size, items you've already bought will lose their servings and nutrition.",
                               systemImage: "exclamationmark.triangle")
                             .font(.callout)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.warningText)
                     }
                 }
             }

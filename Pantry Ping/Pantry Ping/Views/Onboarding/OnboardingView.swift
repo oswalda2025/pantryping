@@ -47,14 +47,16 @@ struct OnboardingView: View {
             // At the largest text sizes the welcome text doesn't fit, so it scrolls;
             // the button stays pinned below.
             ScrollView {
-                welcomeText
-                    .frame(maxWidth: .infinity)
+                VStack(spacing: 20) {
+                    welcomeText
+                    Label("No account needed. Your food list is saved on this iPhone.", systemImage: "lock.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
             .defaultScrollAnchor(.center)
-            Label("No account needed. Your food list is saved on this iPhone.", systemImage: "lock.fill")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
             primaryButton("Get Started") { step = .name }
         }
     }

@@ -38,7 +38,7 @@ final class BarcodeFlowTests: PantryPingUITestCase {
         // 510 g box of 39 g servings.
         let cheerios = row("Cheerios")
         XCTAssertTrue(cheerios.waitForExistence(timeout: 10))
-        XCTAssertTrue(cheerios.label.contains("510 g · 13.08 servings"), "Row label was: \(cheerios.label)")
+        XCTAssertTrue(cheerios.label.contains(regional("510 g · 13.08 servings")), "Row label was: \(cheerios.label)")
 
         // The purchase date was never entered, so it says so instead of showing today.
         tap(cheerios, until: app.buttons["Use Some"])
@@ -57,14 +57,40 @@ final class BarcodeFlowTests: PantryPingUITestCase {
     func testUnknownBarcodeStillLetsYouAddTheProduct() {
         lookUp("000000000017")
         XCTAssertTrue(element(containing: "wasn't found").waitForExistence(timeout: 10))
-        type("Mystery Snack", into: app.textFields["Item name, e.g. Protein Granola"])
         // Only a purchase date this time: the use-by date stays empty.
+        // Before the name: on a small phone, typing it scrolls the date switch out of view.
         app.switches["Purchase date"].switches.firstMatch.tap()
+        type("Mystery Snack", into: app.textFields["Item name, e.g. Protein Granola"])
         app.navigationBars["New Item"].buttons["Save"].tap()
         XCTAssertTrue(row("Mystery Snack").waitForExistence(timeout: 10))
 
         // Now it's recognized.
         lookUp("000000000017")
+        XCTAssertTrue(app.navigationBars["Buy Again"].waitForExistence(timeout: 10))
+    }
+
+    func testWithoutAConnectionAddByHandKeepsTheBarcode() {
+        lookUp("999999999993")
+        XCTAssertTrue(element(containing: "Couldn't reach").waitForExistence(timeout: 10))
+        // A number of the wrong length takes the old barcode's button away with its message.
+        let field = app.textFields["Barcode number"]
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "123456789")
+        app.buttons["Look Up"].tap()
+        XCTAssertTrue(element(containing: "doesn't look like").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Add by Hand"].exists)
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9) + "999999999993")
+        app.buttons["Look Up"].tap()
+        XCTAssertTrue(element(containing: "Couldn't reach").waitForExistence(timeout: 10))
+        tap(app.buttons["Add by Hand"], until: app.textFields["Item name, e.g. Protein Granola"])
+        // Before the name: on a small phone, typing it scrolls the date switch out of view.
+        app.switches["Purchase date"].switches.firstMatch.tap()
+        type("Offline Snack", into: app.textFields["Item name, e.g. Protein Granola"])
+        app.navigationBars["New Item"].buttons["Save"].tap()
+        XCTAssertTrue(row("Offline Snack").waitForExistence(timeout: 10))
+
+        lookUp("999999999993")
         XCTAssertTrue(app.navigationBars["Buy Again"].waitForExistence(timeout: 10))
     }
 }

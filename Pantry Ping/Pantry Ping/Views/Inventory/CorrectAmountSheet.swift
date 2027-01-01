@@ -88,14 +88,14 @@ struct CorrectAmountSheet: View {
                     Text("Correct To")
                 } footer: {
                     if let problem {
-                        Text(problem).foregroundStyle(.red)
+                        Text(problem).foregroundStyle(Color.dangerText)
                     } else {
                         Text("Use this when Pantry Ping's number is wrong, for example after weighing it. It isn't logged as eaten. To record food you ate or cooked with, use Use Some instead. Enter 0 if none is left.")
                     }
                 }
 
                 if let errorMessage {
-                    Section { Text(errorMessage).foregroundStyle(.red) }
+                    Section { Text(errorMessage).foregroundStyle(Color.dangerText) }
                 }
             }
             .navigationTitle("Correct Amount")

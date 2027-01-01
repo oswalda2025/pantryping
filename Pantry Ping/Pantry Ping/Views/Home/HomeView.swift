@@ -52,6 +52,14 @@ struct HomeView: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets())
+
+                    // A row, not an overlay: at large text an overlay covers the list and filter.
+                    if !groceries.contains(where: matchesFilters) {
+                        noMatches
+                            .fixedSize(horizontal: false, vertical: true) // wrap, don't cut off
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
                 }
 
                 ForEach(sections, id: \.title) { section in
@@ -109,6 +117,10 @@ struct HomeView: View {
             .usedUpQuestion(for: $itemToFinish) { notice in
                 withAnimation { undoNotice = notice }
             }
+            // Under the banner and the Add button, so the message never covers either.
+            .overlay {
+                emptyState
+            }
             // The banner sits above the Add button: it's attached to the list, whose safe
             // area the button's inset below shrinks.
             .undoBanner($undoNotice)
@@ -133,9 +145,6 @@ struct HomeView: View {
             // `item:` presents the sheet whenever the optional becomes non-nil.
             .sheet(item: $itemToRedate) { item in
                 UseByDateSheet(item: item, newState: nil)
-            }
-            .overlay {
-                emptyState
             }
             .animation(.default, value: groceries.count)
         }
@@ -164,7 +173,7 @@ struct HomeView: View {
 
     private func matchesFilters(_ item: GroceryItem) -> Bool {
         let matchesLocation = locationFilter == nil || item.storageLocation == locationFilter
-        let matchesSearch = searchText.isEmpty || item.displayName.localizedStandardContains(searchText)
+        let matchesSearch = searchText.finds(item.displayName)
         return matchesLocation && matchesSearch
     }
 
@@ -189,20 +198,28 @@ struct HomeView: View {
                 // The big + button below is the way to add; one button, not two.
                 Text("Tap + to add what you bought, and Pantry Ping will tell you what to use first.")
             } actions: {
-                Button("Try Sample Items") {
+                Button {
                     sampleKitchen?.enter(now: now)
+                } label: {
+                    // 44 points: the smallest size that's easy to tap.
+                    Text("Try Sample Items")
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
                 }
             }
-        } else if !groceries.contains(where: matchesFilters) {
-            if searchText.isEmpty {
-                ContentUnavailableView(
-                    "Nothing in the \(locationFilter?.displayName ?? "kitchen")",
-                    systemImage: "tray",
-                    description: Text("Items you store here will show up in this list.")
-                )
-            } else {
-                ContentUnavailableView.search(text: searchText)
-            }
+        }
+    }
+
+    @ViewBuilder
+    private var noMatches: some View {
+        if searchText.searchTerm.isEmpty {
+            ContentUnavailableView(
+                "Nothing in the \(locationFilter?.displayName ?? "kitchen")",
+                systemImage: "tray",
+                description: Text("Items you store here will show up in this list.")
+            )
+        } else {
+            ContentUnavailableView.search(text: searchText)
         }
     }
 

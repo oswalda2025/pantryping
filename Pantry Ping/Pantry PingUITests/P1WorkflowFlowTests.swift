@@ -180,7 +180,7 @@ final class P1WorkflowFlowTests: PantryPingUITestCase {
         choose("pieces", inPicker: picker("Serving unit"))
         type("105", into: app.textFields["Calories"])
         // Choosing a serving size clears the default "1 piece", so it's entered again.
-        scrollTo(app.textFields["Package size"])
+        reach(app.textFields["Package size"])
         type("1", into: app.textFields["Package size"])
         app.navigationBars["New Item"].buttons["Save"].tap()
 
@@ -313,7 +313,8 @@ final class P1WorkflowFlowTests: PantryPingUITestCase {
         scrollTo(toggle)
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: .now)!
         let format = DateFormatter()
-        format.dateFormat = "EEEE, MMMM d"
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = isGermanRegion ? "EEEE, d. MMMM" : "EEEE, MMMM d"
         // The calendar opens on the item's date, which can be in a later month.
         let dayButton = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", format.string(from: yesterday))).firstMatch
         let previousMonth = app.buttons["Previous Month"].firstMatch
@@ -407,7 +408,7 @@ final class P1WorkflowFlowTests: PantryPingUITestCase {
         app.buttons["Undo This Use"].tap()
         XCTAssertTrue(use.waitForNonExistence(timeout: 5))
         // All 1000 g is there again: 45 g a serving.
-        let amount = element(containing: "22.22 servings left")
+        let amount = element(containing: regional("22.22 servings left"))
         for _ in 0..<6 where !amount.exists { app.swipeDown() }
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
     }

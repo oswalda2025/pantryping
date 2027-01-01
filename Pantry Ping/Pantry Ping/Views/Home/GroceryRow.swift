@@ -97,8 +97,8 @@ struct GroceryRow: View {
 
     private func freshnessColor(for status: ExpirationStatus) -> Color {
         switch status {
-        case .expired: .red
-        case .urgent: .orange
+        case .expired: .dangerText
+        case .urgent: .warningText
         default: .secondary
         }
     }

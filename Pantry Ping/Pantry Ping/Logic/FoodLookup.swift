@@ -104,12 +104,17 @@ enum FoodLookup {
 
     // MARK: - Network
 
+    // Set when USDA refused the user's key at the last lookup; Settings says so.
+    nonisolated static let keyRefusedKey = "usdaKeyWasRefused"
+    // Sites that asked for a pause ("Retry-After"), and until when.
+    static var pausedUntil: [String: Date] = [:]
+
     static func lookup(_ barcode: String, usdaKey: String?, session: URLSession = session) async -> Outcome {
         // UI tests use a fixed answer instead of the internet, so they're reliable.
         if TestArguments.all.contains("-stubFoodLookup") {
             return stubbedOutcome(barcode)
         }
-        var isKnownMissing = false, reachedAnyone = false
+        var isKnownMissing = false, reachedAnyone = false, couldNotAnswer = false
 
         // One at a time, in order: when USDA is used it's preferred, so it goes first.
         for source in sources(usdaKey: usdaKey) {
@@ -117,19 +122,27 @@ enum FoodLookup {
             case .usda: await fetchUSDA(barcode, key: personalKey(usdaKey) ?? "", session: session)
             default: await fetchOpenFoodFacts(barcode, session: session)
             }
+            let keyRefused = source == .usda && (outcome.failure as? URLError)?.code == .userAuthenticationRequired
+            if source == .usda && (keyRefused || outcome.failure == nil) {
+                UserDefaults.standard.set(keyRefused, forKey: keyRefusedKey)
+            }
             switch outcome {
             case .success(let result?): return .found(result)
             case .success(nil): isKnownMissing = true
-            case .failure(let error): if !isConnectionProblem(error) { reachedAnyone = true }
+            case .failure(let error):
+                if !isConnectionProblem(error) { reachedAnyone = true }
+                // A refused key says nothing about the food; the other database decides.
+                if !keyRefused { couldNotAnswer = true }
             }
         }
-        return isKnownMissing ? .notFound : reachedAnyone ? .unavailable : .offline
+        if isKnownMissing && !couldNotAnswer { return .notFound }
+        return reachedAnyone || isKnownMissing ? .unavailable : .offline
     }
 
     // False when a database did answer, but with an error or something unreadable.
     nonisolated private static func isConnectionProblem(_ error: Error) -> Bool {
         let badAnswers: Set<URLError.Code> = [
-            .badServerResponse, .cannotParseResponse, .cannotDecodeRawData, .cannotDecodeContentData,
+            .badServerResponse, .userAuthenticationRequired, .cannotParseResponse, .cannotDecodeRawData, .cannotDecodeContentData,
             .dataLengthExceedsMaximum, .httpTooManyRedirects, .redirectToNonExistentLocation, .zeroByteResource,
         ]
         return (error as? URLError).map { !badAnswers.contains($0.code) } ?? false
@@ -192,6 +205,8 @@ enum FoodLookup {
     // `await` pauses here until the server answers, without freezing the screen.
     private static func fetch(_ request: URLRequest, session: URLSession,
                               parse: (Data) throws -> FoodLookupResult?) async -> Result<FoodLookupResult?, Error> {
+        let host = request.url?.host() ?? ""
+        if let pause = pausedUntil[host], pause > .now { return .failure(URLError(.badServerResponse)) }
         do {
             // Returns as soon as the answer starts. Whatever isn't read below is never downloaded.
             let (bytes, response) = try await session.bytes(for: request)
@@ -200,8 +215,14 @@ enum FoodLookup {
                 return .success(nil)
             }
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                // "Too many requests" or "busy, come back later": wait as long as asked, up to an hour.
+                if [429, 503].contains(http.statusCode),
+                   let seconds = http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init), seconds > 0 {
+                    pausedUntil[host] = .now.addingTimeInterval(TimeInterval(min(seconds, 3600)))
+                }
                 // e.g. 429 "too many requests": try the next database.
-                return .failure(URLError(.badServerResponse))
+                let refused = http.statusCode == 401 || http.statusCode == 403
+                return .failure(URLError(refused ? .userAuthenticationRequired : .badServerResponse))
             }
             guard response.expectedContentLength <= maximumResponseBytes else {
                 return .failure(URLError(.dataLengthExceedsMaximum))
@@ -224,6 +245,8 @@ enum FoodLookup {
     }
 
     private static func stubbedOutcome(_ barcode: String) -> Outcome {
+        // This barcode plays a phone without a connection.
+        if barcode == "999999999993" { return .offline }
         guard canonical(barcode) == canonical("016000275287") else { return .notFound }
         return .found(FoodLookupResult(
             barcode: barcode, name: "Cheerios", servingSize: 39, servingUnit: .gram,
@@ -524,5 +547,11 @@ nonisolated final class SameSiteRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(Self.allows(from: response.url, to: request.url) ? request : nil)
+    }
+}
+
+private extension Result {
+    var failure: Failure? {
+        if case .failure(let error) = self { error } else { nil }
     }
 }

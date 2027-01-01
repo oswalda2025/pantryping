@@ -35,11 +35,11 @@ final class InventoryFlowTests: PantryPingUITestCase {
         tap(app.buttons["Use Some"], until: app.textFields["Amount"])
         type("31", into: app.textFields["Amount"])
         choose("g", inPicker: picker("Unit"))
-        XCTAssertTrue(element(containing: "Leaves 279 g · 4.5 servings").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(containing: regional("Leaves 279 g · 4.5 servings")).waitForExistence(timeout: 5))
         keepScreenshot(named: "Use some sheet")
         app.navigationBars["Use Some"].buttons["Save"].tap()
 
-        XCTAssertTrue(element(containing: "279 g · 4.5 servings left").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(containing: regional("279 g · 4.5 servings left")).waitForExistence(timeout: 10))
         keepScreenshot(named: "Granola detail after using 31 g")
 
         // Buy again: only package details are asked for; the 5-serving size is prefilled.
@@ -53,7 +53,7 @@ final class InventoryFlowTests: PantryPingUITestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let packages = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Quaker Protein Granola"))
         XCTAssertTrue(packages.element(boundBy: 1).waitForExistence(timeout: 10))
-        XCTAssertTrue(element(containing: "279 g · 4.5 servings").exists)
+        XCTAssertTrue(element(containing: regional("279 g · 4.5 servings")).exists)
         XCTAssertTrue(element(containing: "310 g · 5 servings").exists)
         keepScreenshot(named: "Kitchen with two granola packages")
     }

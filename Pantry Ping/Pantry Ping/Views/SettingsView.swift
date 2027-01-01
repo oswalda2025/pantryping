@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage(ProfileKeys.householdType) private var householdRaw = HouseholdType.solo.rawValue
     @State private var usdaKey = USDAKeyStore.shared.read()
     @State private var usdaKeyFailed = false
+    @AppStorage(FoodLookup.keyRefusedKey) private var usdaKeyRefused = false
     @AppStorage(AppMode.storageKey) private var mode = AppMode.defaultForExistingInstalls
 
     @Environment(\.modelContext) private var modelContext
@@ -59,7 +60,7 @@ struct SettingsView: View {
                        let settingsURL = URL(string: UIApplication.openNotificationSettingsURLString) {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("Notifications are off for Pantry Ping in iOS Settings.", systemImage: "bell.slash")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(Color.warningText)
                             Link("Open Settings", destination: settingsURL)
                         }
                         .font(.callout)
@@ -75,11 +76,17 @@ struct SettingsView: View {
                         .font(.callout.monospaced())
                         .onChange(of: usdaKey) { _, newKey in
                             usdaKeyFailed = !USDAKeyStore.shared.save(newKey)
+                            usdaKeyRefused = false
                         }
                     if usdaKeyFailed {
                         Text("Your key couldn't be saved. Try entering it again.")
                             .font(.callout)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color.dangerText)
+                    }
+                    if usdaKeyRefused && FoodLookup.personalKey(usdaKey) != nil {
+                        Text("USDA didn't accept this key at the last lookup. Check it, or remove it.")
+                            .font(.callout)
+                            .foregroundStyle(Color.warningText)
                     }
                     if let signUp = URL(string: "https://fdc.nal.usda.gov/api-key-signup") {
                         Link("Get a Free USDA Key", destination: signUp)

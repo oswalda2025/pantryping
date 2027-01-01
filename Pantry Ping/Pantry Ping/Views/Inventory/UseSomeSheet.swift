@@ -135,7 +135,7 @@ struct UseSomeSheet: View {
                 }
 
                 if let errorMessage {
-                    Section { Text(errorMessage).foregroundStyle(.red) }
+                    Section { Text(errorMessage).foregroundStyle(Color.dangerText) }
                 }
             }
             .navigationTitle("Use Some")
@@ -171,7 +171,8 @@ struct UseSomeSheet: View {
                                 if package.hasMeaningfulAmount {
                                     Text("About \(package.amountText(milli: package.milli(for: option)))")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        // Not .secondary: inside a button that is a faint blue.
+                                        .foregroundStyle(Color.primary)
                                 }
                             }
                             Spacer()
@@ -206,7 +207,7 @@ struct UseSomeSheet: View {
             if amount.entry.isBlank {
                 Text("\(package.remainingText) left.")
             } else {
-                Text(error.localizedDescription).foregroundStyle(.red)
+                Text(error.localizedDescription).foregroundStyle(Color.dangerText)
             }
         }
     }
@@ -232,7 +233,7 @@ struct UseSomeSheet: View {
                 if candidate == suggestedPackage {
                     Text("Expires first")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.warningText)
                 }
             }
             Text("\(candidate.remainingText) · \(candidate.freshnessText(now: now))")

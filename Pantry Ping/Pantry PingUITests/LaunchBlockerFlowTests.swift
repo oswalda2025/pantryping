@@ -33,6 +33,11 @@ final class LaunchBlockerFlowTests: PantryPingUITestCase {
         XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
         // The sheet the change was made in is still open underneath.
         XCTAssertTrue(app.navigationBars["Eggs"].exists)
+
+        // Back on the main screen, a strip keeps saying that the change isn't saved.
+        app.navigationBars["Eggs"].buttons.firstMatch.tap()
+        app.navigationBars["Saved Products"].buttons["Done"].tap()
+        XCTAssertTrue(element(containing: "Changes not saved").waitForExistence(timeout: 5))
     }
 
     func testChangesAreSavedWithoutLeavingTheApp() {
@@ -83,8 +88,12 @@ final class LaunchBlockerFlowTests: PantryPingUITestCase {
         XCTAssertTrue(element(containing: "Will be marked Thawed").waitForExistence(timeout: 5))
         XCTAssertFalse(element(containing: "turned off").exists, "This item has no date to turn off")
         app.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Add a Use-By Date"].waitForExistence(timeout: 10))
+        // Below the fold on a small phone.
+        for _ in 0..<8 where !element(containing: "Food State: Thawed").exists {
+            app.swipeUp(velocity: .slow)
+        }
         XCTAssertTrue(element(containing: "Food State: Thawed").waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Add a Use-By Date"].exists)
     }
 
     // Edit → Freezer on dated food: the old date goes off visibly, comes back if the move is

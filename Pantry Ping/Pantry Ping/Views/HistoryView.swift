@@ -141,8 +141,8 @@ struct HistoryView: View {
             Section {
                 let finishedCount = resolvedItems.filter { $0.status == .used }.count
                 AdaptiveStack {
-                    countTile(finishedCount, label: "Used Up", systemImage: "checkmark.circle.fill", tint: .green)
-                    countTile(resolvedItems.count - finishedCount, label: "Thrown Away", systemImage: "trash.fill", tint: .red)
+                    countTile(finishedCount, label: "Used Up", systemImage: "checkmark.circle.fill", tint: .successText)
+                    countTile(resolvedItems.count - finishedCount, label: "Thrown Away", systemImage: "trash.fill", tint: .dangerText)
                 }
             }
         }

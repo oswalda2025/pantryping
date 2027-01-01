@@ -209,7 +209,6 @@ struct GroceryDetailView: View {
                     if status == .expired {
                         Text(item.pastDateGuidance)
                             .font(.callout)
-                            .foregroundStyle(.secondary)
                     }
                     Button(status != .expired ? "Add a Use-By Date"
                            : item.isPastDateRisky ? "Update Date" : "Still Have It — Update Date") {
@@ -237,13 +236,13 @@ struct GroceryDetailView: View {
                     dismiss()
                 }
             }
-            .tint(.green)
+            .tint(Color.successText)
             Button("Thrown Away", systemImage: "trash") {
                 item.throwAway()
                 onResolved?(ResolvedNotice(item: item))
                 dismiss()
             }
-            .tint(.red)
+            .tint(Color.dangerText)
         } footer: {
             Text("Use Some records food you ate or cooked with. Correct Amount fixes Pantry Ping's number without logging anything. Used-up and thrown-away items leave your kitchen and stop reminders, but stay in History.")
         }
