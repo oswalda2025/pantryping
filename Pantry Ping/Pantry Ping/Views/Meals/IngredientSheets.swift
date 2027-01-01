@@ -27,7 +27,7 @@ struct IngredientPickerSheet: View {
 
     // Soonest-expiring first, narrowed by the search field.
     private var sortedPackages: [GroceryItem] {
-        let matching = packages.filter { $0.displayName.matches(search: searchText) }
+        let matching = packages.filter { searchText.finds($0.displayName) }
         return GroceryItem.sortedByUrgency(matching, now: now)
     }
 

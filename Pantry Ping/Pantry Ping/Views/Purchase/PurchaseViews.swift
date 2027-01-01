@@ -299,7 +299,7 @@ struct AddGroceryView: View {
     @State private var searchText = ""
 
     private var matchingProducts: [Product] {
-        products.filter { $0.name.matches(search: searchText) }
+        products.filter { searchText.finds($0.name) }
     }
 
     var body: some View {

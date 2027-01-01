@@ -173,7 +173,7 @@ struct HomeView: View {
 
     private func matchesFilters(_ item: GroceryItem) -> Bool {
         let matchesLocation = locationFilter == nil || item.storageLocation == locationFilter
-        let matchesSearch = item.displayName.matches(search: searchText)
+        let matchesSearch = searchText.finds(item.displayName)
         return matchesLocation && matchesSearch
     }
 

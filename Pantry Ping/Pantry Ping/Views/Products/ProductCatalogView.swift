@@ -15,7 +15,7 @@ struct ProductCatalogView: View {
     @State private var productToBuy: Product?
 
     private var matchingProducts: [Product] {
-        products.filter { $0.name.matches(search: searchText) }
+        products.filter { searchText.finds($0.name) }
     }
 
     var body: some View {
