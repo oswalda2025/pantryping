@@ -13,7 +13,7 @@ nonisolated struct USDAKeyStore {
     // Where early versions kept the key, unencrypted.
     static let oldDefaultsKey = "usdaAPIKey"
 
-    // Tests use their own name, so they never touch the real key.
+    // Tests use their own name, so they never touch the real Keychain entry.
     var service = "USDA API key"
     // Only tests set this: a group the app may not use makes the Keychain refuse a save.
     var accessGroup: String? = nil
