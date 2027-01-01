@@ -218,9 +218,10 @@ enum DatabaseLoader {
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
         // Apple's SQLite can't open read-only without a "-wal" file. With none there is nothing
-        // pending, so the main file can be read as it stands ("immutable").
-        let hasChangesFile = FileManager.default.fileExists(atPath: url.path + "-wal")
-        let name = url.absoluteString + (hasChangesFile ? "" : "?immutable=1")
+        // pending, so the main file can be read as it stands ("immutable"). A "-journal" file is
+        // pending too: ignoring it would show a half-written file.
+        let hasPending = ["-wal", "-journal"].contains { FileManager.default.fileExists(atPath: url.path + $0) }
+        let name = url.absoluteString + (hasPending ? "" : "?immutable=1")
         guard sqlite3_open_v2(name, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, vfs) == SQLITE_OK else { return .notRun }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
@@ -284,7 +285,7 @@ enum DatabaseLoader {
         case partlyMoved
     }
 
-    // Renames the store and its companion files (-wal, -shm) to "…-unreadable-<time>".
+    // Renames the store and its companion files (-wal, -shm, -journal) to "…-unreadable-<time>".
     // The companions hold the newest changes, and a new database would wipe a -wal file left
     // behind by an old one. So the main file goes last (nothing new is created while it's still
     // there), and if any move fails, the earlier ones are undone.
@@ -294,7 +295,7 @@ enum DatabaseLoader {
         let backup = URL(fileURLWithPath: url.path + "-unreadable-\(stamp)")
         var moved: [(from: URL, to: URL)] = []
         do {
-            for suffix in ["-wal", "-shm", ""] {
+            for suffix in ["-journal", "-wal", "-shm", ""] {
                 let source = URL(fileURLWithPath: url.path + suffix)
                 // A missing companion is normal. A missing main file isn't: there'd be no backup.
                 guard fileManager.fileExists(atPath: source.path) || suffix.isEmpty else { continue }

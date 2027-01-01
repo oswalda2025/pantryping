@@ -282,6 +282,34 @@ private enum FaultyDisk {
         #expect(DatabaseLoader.health(ofStoreAt: url) == .healthy)
     }
 
+    // Cut off in the middle of a write, a database in the older "-journal" mode is inconsistent
+    // until the next open rolls that write back. It isn't damaged.
+    @Test func anUnfinishedWriteWaitingToBeRolledBackIsNotDamage() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "a.store"), url = folder.appending(path: "default.store")
+        var database: OpaquePointer?
+        sqlite3_open(source.path, &database)
+        defer { sqlite3_close(database) }
+        #expect(sqlite3_exec(database, """
+            PRAGMA journal_mode=DELETE; PRAGMA cache_size=10; PRAGMA cache_spill=1;
+            CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT); CREATE INDEX i ON t(b);
+            WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 5000)
+            INSERT INTO t SELECT x, hex(x * 7919 % 5000) || hex(zeroblob(40)) FROM n;
+            BEGIN; UPDATE t SET b = b || hex(zeroblob(200));
+            """, nil, nil, nil) == SQLITE_OK)
+        for suffix in ["", "-journal"] {
+            try FileManager.default.copyItem(atPath: source.path + suffix, toPath: url.path + suffix)
+        }
+        let main = try Data(contentsOf: url)
+
+        #expect(DatabaseLoader.health(ofStoreAt: url) != .damaged)
+        #expect(try Data(contentsOf: url) == main)
+        #expect(FileManager.default.fileExists(atPath: url.path + "-journal"))
+        // Opened normally, it rolls the write back and is sound.
+        #expect(rows(url, "PRAGMA quick_check") == ["ok"])
+    }
+
     @Test func aDiskThatFailsToReadIsNeverCalledDamage() throws {
         let folder = try folder()
         defer { FaultyDisk.fails = { _, _ in false }; try? FileManager.default.removeItem(at: folder) }
@@ -505,5 +533,44 @@ private let smallDisk = ProcessInfo.processInfo.environment["PP_SMALL_DISK"]
         let count = try ModelContext(again).fetchCount(FetchDescriptor<GroceryItem>())
         #expect(count == 50)
         withExtendedLifetime((writer, full)) {}
+    }
+
+    // A photo that doesn't fit must be reported as not saved, and be saved once there is room.
+    @Test func aPhotoThatDoesNotFitIsReportedAndSavedLater() throws {
+        let root = URL(filePath: smallDisk ?? "/")
+        let size = try root.resourceValues(forKeys: [.volumeTotalCapacityKey]).volumeTotalCapacity ?? .max
+        try #require(size < 100_000_000, "Refusing to fill a disk this large")
+        let folder = root.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "default.store")
+        let schema = Schema(versionedSchema: CurrentSchema.self)
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(url: url))
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        // A running app has already read its kitchen. Core Data aborts, uncatchably, if its very
+        // first read happens with no room left.
+        _ = try context.fetchCount(FetchDescriptor<Product>())
+
+        let filler = folder.appending(path: "filler")
+        FileManager.default.createFile(atPath: filler.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: filler)
+        for chunk in [1_000_000, 65_536, 4096, 512, 1] {
+            while (try? handle.write(contentsOf: Data(repeating: 1, count: chunk))) != nil {}
+        }
+        try handle.close()
+
+        let photo = Data((0..<ProductPhoto.maximumBytes).map { UInt8(truncatingIfNeeded: $0) })
+        let product = Product(name: "Jam", category: .other)
+        product.photoData = photo
+        context.insert(product)
+        let saver = ChangeSaver()
+        #expect(!saver.save(context), "a save on a full disk claimed to work")
+        #expect(saver.hasUnsavedFailure && saver.needsAlert)
+
+        try FileManager.default.removeItem(at: filler)
+        #expect(saver.save(context))
+        let saved = try ModelContext(container).fetch(FetchDescriptor<Product>())
+        #expect(saved.count == 1 && saved.first?.photoData == photo)
     }
 }

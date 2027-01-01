@@ -241,7 +241,7 @@ struct FailedSaveTests {
 @MainActor
 @Suite(.serialized)
 struct StartFreshTests {
-    private let files = ["", "-wal", "-shm"]
+    private let files = ["", "-wal", "-shm", "-journal"]
 
     // A broken store with its companion files, already refused by the app.
     private func brokenStore(in folder: URL) throws -> URL {
@@ -255,7 +255,7 @@ struct StartFreshTests {
         return url
     }
 
-    @Test(arguments: ["", "-wal", "-shm"])
+    @Test(arguments: ["", "-wal", "-shm", "-journal"])
     func aFailedMoveIsReportedAndEveryFileIsPutBack(failing: String) throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -270,10 +270,10 @@ struct StartFreshTests {
         for suffix in files {
             #expect(try Data(contentsOf: URL(fileURLWithPath: url.path + suffix)) == Data("old\(suffix)".utf8))
         }
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 3)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 4)
     }
 
-    @Test func aRealMoveKeepsAllThreeFilesTogether() throws {
+    @Test func aRealMoveKeepsEveryFileTogether() throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = try brokenStore(in: folder)
