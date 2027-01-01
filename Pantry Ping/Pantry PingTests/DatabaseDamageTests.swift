@@ -30,6 +30,11 @@ private enum FaultyDisk {
     nonisolated(unsafe) static var closes = 0
     // Given the read's number and where in the file it is.
     nonisolated(unsafe) static var fails: (Int, Int64) -> Bool = { _, _ in false }
+    // The same for the "-wal" file, counted on its own.
+    nonisolated(unsafe) static var walReads = 0
+    nonisolated(unsafe) static var walFails: (Int, Int64) -> Bool = { _, _ in false }
+    nonisolated(unsafe) static var realWALMethods: UnsafePointer<sqlite3_io_methods>!
+    nonisolated(unsafe) static let walMethods = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
     nonisolated(unsafe) static var real: UnsafeMutablePointer<sqlite3_vfs>!
     nonisolated(unsafe) static var realMethods: UnsafePointer<sqlite3_io_methods>!
     nonisolated(unsafe) static let methods = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
@@ -57,6 +62,17 @@ private enum FaultyDisk {
                     return realMethods.pointee.xClose!(file)
                 }
                 file!.pointee.pMethods = UnsafePointer(methods)
+            }
+            if result == SQLITE_OK, flags & SQLITE_OPEN_WAL != 0, let used = file?.pointee.pMethods {
+                realWALMethods = used
+                walMethods.initialize(to: used.pointee)
+                walMethods.pointee.iVersion = min(used.pointee.iVersion, 2)
+                walMethods.pointee.xRead = { file, buffer, count, offset in
+                    walReads += 1
+                    if walFails(walReads, offset) { return SQLITE_IOERR | 1 << 8 }
+                    return realWALMethods.pointee.xRead!(file, buffer, count, offset)
+                }
+                file!.pointee.pMethods = UnsafePointer(walMethods)
             }
             return result
         }
@@ -135,6 +151,135 @@ private enum FaultyDisk {
             #expect(after == bytes, "\(one.name): the file changed")
         }
         withExtendedLifetime(container) {}
+    }
+
+    // Byte 47 of the header is the schema format. No SQLite reads above 4, and it says so with a
+    // plain "error", the code it uses for much else.
+    @Test(arguments: [UInt8(5), 255])
+    func aSchemaFormatNoSQLiteCanReadIsDamage(format: UInt8) throws {
+        let folder = try folder()
+        defer { reset(); try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "default.store")
+        let container = try fill(folder.appending(path: "source.store"), count: 40)
+        _ = rows(folder.appending(path: "source.store"), "PRAGMA wal_checkpoint(TRUNCATE)")
+        var bytes = try Data(contentsOf: folder.appending(path: "source.store"))
+        #expect(bytes[47] == 4)
+        bytes[47] = format
+        try bytes.write(to: url)
+
+        _ = DatabaseLoader.openOrRecover(schema: schema, configuration: ModelConfiguration(url: url))
+
+        #expect(DatabaseLoader.failedStoreURL == url)
+        #expect(DatabaseLoader.problem == .damaged)
+        #expect(DatabaseLoader.problem.offersFreshStart)
+        #expect(try Data(contentsOf: url) == bytes, "the file changed")
+        withExtendedLifetime(container) {}
+    }
+
+    // The same plain "error" for another reason, on a healthy file, must not count.
+    @Test func anErrorThatIsNotAboutTheFileIsNotDamage() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "default.store")
+        var database: OpaquePointer?
+        sqlite3_open(url.path, &database)
+        sqlite3_create_function(database, "made_here", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nil,
+                                { context, _, _ in sqlite3_result_int(context, 1) }, nil, nil)
+        #expect(sqlite3_exec(database, "CREATE TABLE t(a, b INT AS (made_here(a)) VIRTUAL NOT NULL); INSERT INTO t(a) VALUES(1)", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(database)
+        // Without that function the check itself fails, with the same code as an unreadable schema format.
+        var other: OpaquePointer?, statement: OpaquePointer?
+        sqlite3_open(url.path, &other)
+        var code = sqlite3_prepare_v2(other, "PRAGMA quick_check(1)", -1, &statement, nil)
+        if code == SQLITE_OK { code = sqlite3_step(statement) }
+        sqlite3_finalize(statement)
+        sqlite3_close(other)
+        #expect(code == SQLITE_ERROR)
+
+        #expect(DatabaseLoader.health(ofStoreAt: url) == .notChecked)
+    }
+
+    // The unreadable format is still noticed while changes wait in the "-wal" file.
+    @Test func anUnreadableSchemaFormatIsDamageWithAChangesFileToo() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "a.store"), url = folder.appending(path: "default.store")
+        let changesFile = URL(filePath: url.path + "-wal")
+        let container = try fill(source, count: 40)
+        _ = rows(source, "PRAGMA wal_checkpoint(TRUNCATE)")
+        let context = ModelContext(container)
+        context.insert(ShoppingItem(name: "Newest"))
+        try context.save()
+        var bytes = try Data(contentsOf: source)
+        bytes[47] = 5
+        try bytes.write(to: url)
+        try FileManager.default.copyItem(atPath: source.path + "-wal", toPath: changesFile.path)
+        let changes = try Data(contentsOf: changesFile)
+        try #require(!changes.isEmpty)
+
+        #expect(DatabaseLoader.health(ofStoreAt: url) == .damaged)
+        #expect(try Data(contentsOf: url) == bytes)
+        #expect(try Data(contentsOf: changesFile) == changes)
+        withExtendedLifetime(container) {}
+    }
+
+    // Read failures in the "-wal" file: one, lasting, and lasting until both checks are over.
+    @Test func aChangesFileThatFailsToReadIsNeverCalledDamage() throws {
+        let folder = try folder()
+        defer { FaultyDisk.walFails = { _, _ in false }; reset(); try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "a.store"), url = folder.appending(path: "default.store")
+        let changesFile = URL(filePath: url.path + "-wal")
+        let container = try fill(source, count: 20)
+        for suffix in ["", "-wal"] {
+            try FileManager.default.copyItem(atPath: source.path + suffix, toPath: url.path + suffix)
+        }
+        let main = try Data(contentsOf: url), changes = try Data(contentsOf: changesFile)
+        FaultyDisk.installed
+        FaultyDisk.walReads = 0
+        #expect(DatabaseLoader.health(ofStoreAt: url, vfs: FaultyDisk.name) == .healthy)
+        let total = FaultyDisk.walReads
+        try #require(total > 10, "the checks didn't read the changes file")
+
+        var calledDamaged: [String] = []
+        for at in [1, 2, 3, total / 4, total / 2, total - 1] {
+            for (kind, fails) in [("one", { (read: Int) in read == at }), ("lasting", { read in read >= at }),
+                                  ("until both checks are over", { read in read >= at && FaultyDisk.closes < 2 })] {
+                FaultyDisk.walReads = 0
+                FaultyDisk.closes = 0
+                FaultyDisk.walFails = { read, _ in fails(read) }
+                let found = DatabaseLoader.health(ofStoreAt: url, vfs: FaultyDisk.name,
+                                                  isReadable: { _ in kind != "lasting" })
+                if found == .damaged { calledDamaged.append("\(kind) from read \(at)") }
+            }
+        }
+        #expect(calledDamaged == [])
+        #expect(try Data(contentsOf: url) == main)
+        #expect(try Data(contentsOf: changesFile) == changes)
+
+        // Once it reads again, the same files open with everything in them.
+        FaultyDisk.walFails = { _, _ in false }
+        let again = DatabaseLoader.openOrRecover(schema: schema, configuration: ModelConfiguration(url: url))
+        #expect(DatabaseLoader.failedStoreURL == nil)
+        #expect(try ModelContext(again).fetchCount(FetchDescriptor<GroceryItem>()) == 20)
+        withExtendedLifetime(container) {}
+    }
+
+    @Test func aLockedDatabaseIsNeverCalledDamage() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "default.store")
+        do { withExtendedLifetime(try fill(url, count: 20)) {} }
+        var holder: OpaquePointer?
+        defer { sqlite3_close(holder) }
+        sqlite3_open(url.path, &holder)
+        #expect(sqlite3_exec(holder, "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; DELETE FROM ZSHOPPINGITEM", nil, nil, nil) == SQLITE_OK)
+
+        #expect(DatabaseLoader.health(ofStoreAt: url) == .notChecked)
+
+        #expect(sqlite3_exec(holder, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(holder)
+        holder = nil
+        #expect(DatabaseLoader.health(ofStoreAt: url) == .healthy)
     }
 
     @Test func aDiskThatFailsToReadIsNeverCalledDamage() throws {
@@ -295,6 +440,7 @@ private enum FaultyDisk {
             try context.save()
         }
 
+        #expect(DatabaseLoader.health(ofStoreAt: url) == .healthy, "an old store is not damaged")
         let opened = DatabaseLoader.openOrRecover(schema: schema, configuration: ModelConfiguration(url: url))
 
         #expect(DatabaseLoader.failedStoreURL == nil)

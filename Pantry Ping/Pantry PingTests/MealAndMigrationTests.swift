@@ -241,6 +241,8 @@ struct MigrationTests {
             try context.save()
         }
 
+        #expect(DatabaseLoader.health(ofStoreAt: url) == .healthy, "an old store is not damaged")
+
         // 2. Open it with the current schema and migration plan.
         let v2 = try ModelContainer(for: Schema(versionedSchema: CurrentSchema.self),
                                     migrationPlan: PantryPingMigrationPlan.self,
@@ -342,6 +344,8 @@ struct MigrationV2Tests {
             context.insert(SchemaV2.ShoppingItem(name: "Granola", product: granola))
             try context.save()
         }
+
+        #expect(DatabaseLoader.health(ofStoreAt: url) == .healthy, "an old store is not damaged")
 
         let current = try ModelContainer(for: Schema(versionedSchema: CurrentSchema.self),
                                          migrationPlan: PantryPingMigrationPlan.self,

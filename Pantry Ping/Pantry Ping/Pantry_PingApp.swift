@@ -232,7 +232,18 @@ enum DatabaseLoader {
                 return report == "ok" ? .ok : .damage(report)
             }
         }
-        return result == SQLITE_CORRUPT || result == SQLITE_NOTADB ? .damage("code \(result)") : .notRun
+        if result == SQLITE_CORRUPT || result == SQLITE_NOTADB { return .damage("code \(result)") }
+        // A plain "error" means many things. It is damage only when the file itself shows why.
+        return result == SQLITE_ERROR && hasUnknownSchemaFormat(url) ? .damage("schema format") : .notRun
+    }
+
+    // Byte 47 of the header is the schema format, and no SQLite reads one above 4
+    // (sqlite.org/fileformat2.html). A file that can't be read here proves nothing.
+    private static func hasUnknownSchemaFormat(_ url: URL) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 48), header.count == 48 else { return false }
+        return header[47] > 4
     }
 
     // Whether every byte of the database and its "-wal" file can be read. Only used once the
