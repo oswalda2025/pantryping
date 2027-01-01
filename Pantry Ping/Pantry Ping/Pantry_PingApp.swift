@@ -93,12 +93,12 @@ enum DatabaseLoader {
             case .storageFull:
                 "Your iPhone is almost full. Your saved data hasn't been changed. Free up some space, then open Pantry Ping again. Until then, changes you make won't be saved."
             case .other:
-                "Nothing has been deleted. Pantry Ping will try again next time it opens — an app update may fix this. Until then, changes you make won't be saved."
+                "Your saved data hasn't been changed, and nothing has been deleted. Close Pantry Ping and open it again. If this keeps happening, an app update may fix it. Until then, changes you make won't be saved."
             }
         }
 
-        // A full iPhone doesn't mean bad data: setting it aside would only hide good food.
-        var offersFreshStart: Bool { self != .storageFull }
+        // Only for damage that's certain. Otherwise setting the data aside would hide good food.
+        var offersFreshStart: Bool { self == .damaged }
     }
 
     // Set when the saved database couldn't be used this launch.
@@ -143,13 +143,23 @@ enum DatabaseLoader {
 
     // Separate so tests can point it at a deliberately broken file.
     static func openOrRecover(schema: Schema, configuration: ModelConfiguration,
-                              freeBytes: (URL) -> Int? = freeBytes(near:)) -> ModelContainer {
+                              freeBytes: (URL) -> Int? = freeBytes(near:),
+                              health: (URL) -> Health = { health(ofStoreAt: $0) }) -> ModelContainer {
         failedStoreURL = nil
+        let url = configuration.url
+        // A full iPhone, if it is one, explains better than anything else why reading failed.
+        func problemUnlessFull() -> Problem { freeBytes(url).map { $0 < almostFull } == true ? .storageFull : .other }
         // Checked before anything else holds the file. SwiftData opens a damaged file without
         // complaint, then crashes or shows an empty kitchen when it reaches the bad page.
-        if !configuration.isStoredInMemoryOnly && isDamaged(storeAt: configuration.url) {
+        switch configuration.isStoredInMemoryOnly ? .notChecked : health(url) {
+        case .damaged:
             logStorageFailure("database damaged")
-            return temporaryContainer(schema: schema, insteadOf: configuration.url, because: .damaged)
+            return temporaryContainer(schema: schema, insteadOf: url, because: .damaged)
+        case .unconfirmed:
+            logStorageFailure("database could not be verified")
+            return temporaryContainer(schema: schema, insteadOf: url, because: problemUnlessFull())
+        case .healthy, .notChecked:
+            break
         }
         // `do`/`catch` handles code that can fail (`try`).
         do {
@@ -158,9 +168,7 @@ enum DatabaseLoader {
         } catch {
             // Don't touch the file: the problem may be temporary or fixed by an update.
             logStorageFailure("database did not open", error)
-            let isFull = freeBytes(configuration.url).map { $0 < almostFull } ?? false
-            return temporaryContainer(schema: schema, insteadOf: configuration.url,
-                                      because: isFull ? .storageFull : .other)
+            return temporaryContainer(schema: schema, insteadOf: url, because: problemUnlessFull())
         }
     }
 
@@ -175,29 +183,72 @@ enum DatabaseLoader {
         }
     }
 
+    // What could be learned about a database file.
+    enum Health: Equatable {
+        case healthy, damaged
+        // Something looks wrong, but it can't be told apart from a disk that won't read.
+        case unconfirmed
+        // The check couldn't run (no file yet, busy, locked, no room): opening it will tell.
+        case notChecked
+    }
+
+    // A failed read makes SQLite report damage that isn't there, so "damaged" needs proof:
+    // the same report twice, from a file that can be read from end to end.
+    // shortcut: a healthy launch reads the whole file once (about 12 ms for 62 MB on a Mac;
+    // photos are kept outside it); check less often if launches get slow on a phone.
+    static func health(ofStoreAt url: URL, vfs: String? = nil,
+                       isReadable: (URL) -> Bool = readsCompletely) -> Health {
+        let first = quickCheck(url, vfs: vfs)
+        guard case .damage = first else { return first == .ok ? .healthy : .notChecked }
+        // Between the two checks: a disk that is failing through both fails this as well.
+        let readable = isReadable(url)
+        let second = quickCheck(url, vfs: vfs)
+        if second == .ok { return .healthy }
+        return readable && second == first ? .damaged : .unconfirmed
+    }
+
+    private enum CheckResult: Equatable {
+        case ok, notRun
+        case damage(String)
+    }
+
     // SQLite's own check of every page, on a read-only connection so the file can't change.
-    // Only a clear "this is damaged" counts: a busy, locked or unreadable file, or a full disk,
-    // is not damage.
-    // shortcut: reads the whole file at each launch (about 12 ms for 62 MB on a Mac); check
-    // less often if launch gets slow on a phone with a very large kitchen.
-    static func isDamaged(storeAt url: URL) -> Bool {
+    private static func quickCheck(_ url: URL, vfs: String?) -> CheckResult {
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
         // Apple's SQLite can't open read-only without a "-wal" file. With none there is nothing
         // pending, so the main file can be read as it stands ("immutable").
         let hasChangesFile = FileManager.default.fileExists(atPath: url.path + "-wal")
         let name = url.absoluteString + (hasChangesFile ? "" : "?immutable=1")
-        guard sqlite3_open_v2(name, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else { return false }
+        guard sqlite3_open_v2(name, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, vfs) == SQLITE_OK else { return .notRun }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         var result = sqlite3_prepare_v2(database, "PRAGMA quick_check(1)", -1, &statement, nil)
         if result == SQLITE_OK {
             result = sqlite3_step(statement)
             if result == SQLITE_ROW {
-                return sqlite3_column_text(statement, 0).map { String(cString: $0) } != "ok"
+                let report = sqlite3_column_text(statement, 0).map { String(cString: $0) } ?? ""
+                return report == "ok" ? .ok : .damage(report)
             }
         }
-        return result == SQLITE_CORRUPT || result == SQLITE_NOTADB
+        return result == SQLITE_CORRUPT || result == SQLITE_NOTADB ? .damage("code \(result)") : .notRun
+    }
+
+    // Whether every byte of the database and its "-wal" file can be read. Only used once the
+    // check has already complained.
+    static func readsCompletely(_ url: URL) -> Bool {
+        ["", "-wal"].allSatisfy { suffix in
+            let path = url.path + suffix
+            if !suffix.isEmpty && !FileManager.default.fileExists(atPath: path) { return true }
+            do {
+                let file = try FileHandle(forReadingFrom: URL(filePath: path))
+                defer { try? file.close() }
+                while try autoreleasepool(invoking: { try file.read(upToCount: 1 << 20)?.isEmpty == false }) {}
+                return true
+            } catch {
+                return false
+            }
+        }
     }
 
     nonisolated static func freeBytes(near url: URL) -> Int? {

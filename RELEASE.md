@@ -15,6 +15,6 @@ The owner of the repository is responsible for each step.
 
 - **Stop the spread:** pause the phased release in App Store Connect (up to 30 days; people can still update by hand).
 - **Fix forward.** A tag only marks what shipped. An older build can't open data saved by a newer database version, so never ship old code after a database change. Fix, raise the build number, submit again, and ask for an expedited review if people can't use the app.
-- **Someone's data won't open:** tell them not to delete the app and not to tap Start Fresh. The file is left untouched, and a fixed update opens it.
+- **Someone's data won't open:** tell them not to delete the app. The file is left untouched, and a fixed update opens it. Pantry Ping offers Start Fresh only when it has confirmed that the file is damaged.
 - **After Start Fresh:** the old database is kept beside the new one as a backup; deleting the app deletes it. There is no in-app restore. If Start Fresh was interrupted, part of the old data may be in that backup.
 - **A database change** needs a new schema version, a migration, and a test that opens a database saved by the previous version.

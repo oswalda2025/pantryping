@@ -23,6 +23,47 @@ private func rows(_ url: URL, _ query: String) -> [String] {
     return result
 }
 
+// A SQLite file layer whose reads fail when told to, as a struggling disk would.
+private enum FaultyDisk {
+    nonisolated(unsafe) static var reads = 0
+    // How many connections have finished with the file.
+    nonisolated(unsafe) static var closes = 0
+    // Given the read's number and where in the file it is.
+    nonisolated(unsafe) static var fails: (Int, Int64) -> Bool = { _, _ in false }
+    nonisolated(unsafe) static var real: UnsafeMutablePointer<sqlite3_vfs>!
+    nonisolated(unsafe) static var realMethods: UnsafePointer<sqlite3_io_methods>!
+    nonisolated(unsafe) static let methods = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+    static let name = "faulty"
+
+    static let installed: Void = {
+        real = sqlite3_vfs_find(nil)
+        let mine = UnsafeMutablePointer<sqlite3_vfs>.allocate(capacity: 1)
+        mine.initialize(to: real.pointee)
+        mine.pointee.zName = UnsafePointer(strdup(name))
+        mine.pointee.pNext = nil
+        mine.pointee.xOpen = { _, path, file, flags, out in
+            let result = real.pointee.xOpen!(real, path, file, flags, out)
+            if result == SQLITE_OK, flags & SQLITE_OPEN_MAIN_DB != 0, let used = file?.pointee.pMethods {
+                realMethods = used
+                methods.initialize(to: used.pointee)
+                methods.pointee.iVersion = min(used.pointee.iVersion, 2) // no memory mapping
+                methods.pointee.xRead = { file, buffer, count, offset in
+                    reads += 1
+                    if fails(reads, offset) { return SQLITE_IOERR | 1 << 8 } // "short of reading"
+                    return realMethods.pointee.xRead!(file, buffer, count, offset)
+                }
+                methods.pointee.xClose = { file in
+                    closes += 1
+                    return realMethods.pointee.xClose!(file)
+                }
+                file!.pointee.pMethods = UnsafePointer(methods)
+            }
+            return result
+        }
+        sqlite3_vfs_register(mine, 0) // not the default: only those who ask for it get it
+    }()
+}
+
 @MainActor @Suite(.serialized) struct DatabaseDamageTests {
     private let schema = Schema(versionedSchema: CurrentSchema.self)
 
@@ -89,10 +130,106 @@ private func rows(_ url: URL, _ query: String) -> [String] {
 
             #expect(DatabaseLoader.failedStoreURL == copy, "\(one.name)")
             #expect(DatabaseLoader.problem == .damaged, "\(one.name)")
+            #expect(DatabaseLoader.problem.offersFreshStart, "\(one.name)")
             let after = try Data(contentsOf: copy)
             #expect(after == bytes, "\(one.name): the file changed")
         }
         withExtendedLifetime(container) {}
+    }
+
+    @Test func aDiskThatFailsToReadIsNeverCalledDamage() throws {
+        let folder = try folder()
+        defer { FaultyDisk.fails = { _, _ in false }; try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "default.store")
+        let container = try fill(url, count: 100)
+        _ = rows(url, "PRAGMA wal_checkpoint(TRUNCATE)")
+        let before = try Data(contentsOf: url)
+        FaultyDisk.installed
+        func damaged() -> Bool { DatabaseLoader.health(ofStoreAt: url, vfs: FaultyDisk.name) == .damaged }
+
+        FaultyDisk.reads = 0
+        #expect(!damaged())
+        let total = FaultyDisk.reads
+        try #require(total > 10)
+
+        var single: [Int] = [], lasting: [Int] = []
+        for at in [1, 2, 5, total / 4, total / 2, total - 1] {
+            FaultyDisk.reads = 0
+            FaultyDisk.fails = { read, _ in read == at }
+            if damaged() { single.append(at) }
+            FaultyDisk.reads = 0
+            FaultyDisk.fails = { read, _ in read >= at }
+            if damaged() { lasting.append(at) }
+        }
+        #expect(single == [], "one failed read, at these reads, was called damage")
+        #expect(lasting == [], "reads failing from here on were called damage")
+        #expect(try Data(contentsOf: url) == before)
+        withExtendedLifetime(container) {}
+    }
+
+    // A bad spot on the disk fails the same way every time, so asking twice isn't proof.
+    @Test func aSpotThatNeverReadsIsUnconfirmedAndOffersNoFreshStart() throws {
+        let folder = try folder()
+        defer { FaultyDisk.fails = { _, _ in false }; reset(); try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "default.store")
+        let container = try fill(url, count: 100)
+        _ = rows(url, "PRAGMA wal_checkpoint(TRUNCATE)")
+        let page = try #require(Int64(rows(url, "PRAGMA page_size").first ?? ""))
+        let root = try #require(Int64(rows(url, "SELECT rootpage FROM sqlite_master WHERE name='ZGROCERYITEM'").first ?? ""))
+        FaultyDisk.installed
+        FaultyDisk.fails = { _, offset in offset == (root - 1) * page }
+
+        let found = DatabaseLoader.health(ofStoreAt: url, vfs: FaultyDisk.name, isReadable: { _ in false })
+        #expect(found == .unconfirmed)
+
+        _ = DatabaseLoader.openOrRecover(schema: schema, configuration: ModelConfiguration(url: url),
+                                         health: { _ in found })
+        #expect(DatabaseLoader.failedStoreURL == url)
+        #expect(DatabaseLoader.problem == .other)
+        #expect(!DatabaseLoader.problem.offersFreshStart)
+
+        // Once the disk reads again, the same file opens with everything in it.
+        let again = DatabaseLoader.openOrRecover(schema: schema, configuration: ModelConfiguration(url: url))
+        #expect(DatabaseLoader.failedStoreURL == nil)
+        let count = try ModelContext(again).fetchCount(FetchDescriptor<GroceryItem>())
+        #expect(count == 100)
+        withExtendedLifetime(container) {}
+    }
+
+    // The disk can't read one page from the start until just after the second check, then
+    // recovers. Both checks report the same thing. Tried at every page in turn.
+    @Test func anOutageThatOutlastsBothChecksIsNeverCalledDamage() throws {
+        let folder = try folder()
+        defer { FaultyDisk.fails = { _, _ in false }; try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "default.store")
+        let container = try fill(url, count: 60)
+        _ = rows(url, "PRAGMA wal_checkpoint(TRUNCATE)")
+        let page = try #require(Int64(rows(url, "PRAGMA page_size").first ?? ""))
+        let pages = try #require(Int64(rows(url, "PRAGMA page_count").first ?? ""))
+        FaultyDisk.installed
+
+        var calledDamaged: [Int64] = []
+        for number in 0..<pages {
+            FaultyDisk.closes = 0
+            FaultyDisk.fails = { _, offset in FaultyDisk.closes < 2 && offset == number * page }
+            let found = DatabaseLoader.health(ofStoreAt: url, vfs: FaultyDisk.name,
+                                              isReadable: { _ in FaultyDisk.closes >= 2 })
+            if found == .damaged { calledDamaged.append(number + 1) }
+        }
+        #expect(calledDamaged == [], "pages of \(pages)")
+        withExtendedLifetime(container) {}
+    }
+
+    @Test func aFileThatCannotBeReadToTheEndIsNotReadable() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "default.store")
+        #expect(!DatabaseLoader.readsCompletely(url), "no file")
+        try Data(repeating: 1, count: 3_000_000).write(to: url)
+        #expect(DatabaseLoader.readsCompletely(url))
+        // A folder where the "-wal" file belongs opens, but can't be read.
+        try FileManager.default.createDirectory(atPath: url.path + "-wal", withIntermediateDirectories: false)
+        #expect(!DatabaseLoader.readsCompletely(url))
     }
 
     // The newest changes of a running app sit in the "-wal" file next to the database.
@@ -108,7 +245,7 @@ private func rows(_ url: URL, _ query: String) -> [String] {
         #expect(!changes.isEmpty)
 
         // The check itself writes nothing.
-        #expect(!DatabaseLoader.isDamaged(storeAt: copy))
+        #expect(DatabaseLoader.health(ofStoreAt: copy) == .healthy)
         #expect(try Data(contentsOf: copy) == main)
         #expect(try Data(contentsOf: URL(filePath: copy.path + "-wal")) == changes)
 
@@ -129,16 +266,16 @@ private func rows(_ url: URL, _ query: String) -> [String] {
 
         #expect(DatabaseLoader.failedStoreURL == folder)
         #expect(DatabaseLoader.problem == expected)
-        #expect(DatabaseLoader.problem.offersFreshStart == (expected != .storageFull))
+        #expect(!DatabaseLoader.problem.offersFreshStart)
     }
 
     @Test func aMissingOrEmptyFileIsNotDamage() throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appending(path: "default.store")
-        #expect(!DatabaseLoader.isDamaged(storeAt: url))
+        #expect(DatabaseLoader.health(ofStoreAt: url) != .damaged)
         try Data().write(to: url)
-        #expect(!DatabaseLoader.isDamaged(storeAt: url))
+        #expect(DatabaseLoader.health(ofStoreAt: url) != .damaged)
     }
 
     // The room left on the real volume is readable.
