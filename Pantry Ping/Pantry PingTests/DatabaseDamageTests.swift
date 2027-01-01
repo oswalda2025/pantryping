@@ -248,7 +248,7 @@ private enum FaultyDisk {
                 FaultyDisk.closes = 0
                 FaultyDisk.walFails = { read, _ in fails(read) }
                 let found = DatabaseLoader.health(ofStoreAt: url, vfs: FaultyDisk.name,
-                                                  isReadable: { _ in kind != "lasting" })
+                                                  isReadable: { _ in kind != "until both checks are over" || FaultyDisk.closes >= 2 })
                 if found == .damaged { calledDamaged.append("\(kind) from read \(at)") }
             }
         }
