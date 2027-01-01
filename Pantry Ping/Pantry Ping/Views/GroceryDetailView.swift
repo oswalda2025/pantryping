@@ -209,7 +209,6 @@ struct GroceryDetailView: View {
                     if status == .expired {
                         Text(item.pastDateGuidance)
                             .font(.callout)
-                            .foregroundStyle(.secondary)
                     }
                     Button(status != .expired ? "Add a Use-By Date"
                            : item.isPastDateRisky ? "Update Date" : "Still Have It — Update Date") {
