@@ -119,12 +119,21 @@ final class LargeTextCoverageFlowTests: PantryPingUITestCase {
     func testPreviousDayWorksInAnEmptyFoodLog() {
         for size in sizes {
             launch(["-uiTesting", "-remindersEnabled", "NO", "-hasCompletedOnboarding", "YES", "-appMode", "fitness"], textSize: size)
-            app.tabBars.buttons["Log"].tap()
             let previous = app.buttons["Previous Day"].firstMatch
-            XCTAssertTrue(previous.waitForExistence(timeout: 5), size)
+            let next = app.buttons["Next Day"].firstMatch
+            // Only getting to the tab may be retried: the first tap after launch can be lost.
+            tap(app.tabBars.buttons["Log"], until: previous)
+            XCTAssertTrue(app.staticTexts["Nothing logged today"].waitForExistence(timeout: 5), size)
+            XCTAssertTrue(previous.isHittable, size)
+            XCTAssertGreaterThanOrEqual(min(previous.frame.width, previous.frame.height), 44, size)
+            XCTAssertFalse(next.isEnabled, size)
             sleep(1)
-            tapMiddle(of: previous)
-            XCTAssertTrue(element(containing: "Yesterday").waitForExistence(timeout: 3), size)
+            tapMiddle(of: previous) // Once, and it has to work: this is what's being tested.
+            XCTAssertTrue(app.staticTexts["Yesterday"].waitForExistence(timeout: 5), size)
+            // The log below is now yesterday's, and there's a way back.
+            XCTAssertTrue(app.staticTexts["Nothing logged"].waitForExistence(timeout: 5), size)
+            XCTAssertFalse(app.staticTexts["Nothing logged today"].exists, size)
+            XCTAssertTrue(next.isEnabled, size)
         }
     }
 }
