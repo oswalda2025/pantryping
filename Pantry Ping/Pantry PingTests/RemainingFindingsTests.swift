@@ -35,4 +35,36 @@ import Testing
         #expect(store.read() == "newer")
         #expect(defaults.string(forKey: USDAKeyStore.oldDefaultsKey) == nil)
     }
+
+    // An old copy still there (its move failed) must not bring back a key the user cleared.
+    @Test(arguments: ["", "replacement"])
+    func anOldCopyNeverOutlivesTheUsersChoice(choice: String) throws {
+        let store = USDAKeyStore(service: "RemainingFindingsTests.choice\(choice)")
+        let name = "RemainingFindingsTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { store.save(""); defaults.removePersistentDomain(forName: name) }
+        defaults.set("older", forKey: USDAKeyStore.oldDefaultsKey)
+
+        #expect(store.save(choice, replacing: defaults))
+        // Gone at once, not only after the next launch.
+        #expect(defaults.string(forKey: USDAKeyStore.oldDefaultsKey) == nil)
+        store.moveFromDefaults(defaults) // the next launch
+
+        #expect(store.read() == choice)
+        #expect(defaults.string(forKey: USDAKeyStore.oldDefaultsKey) == nil)
+    }
+
+    // If the Keychain refuses, the old copy is the only key there is.
+    @Test func aRefusedSaveKeepsTheOldCopy() throws {
+        let store = USDAKeyStore(service: "RemainingFindingsTests.refused", accessGroup: "not.a.group.of.this.app")
+        let name = "RemainingFindingsTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("older", forKey: USDAKeyStore.oldDefaultsKey)
+
+        #expect(!store.save("replacement", replacing: defaults))
+        store.moveFromDefaults(defaults)
+
+        #expect(defaults.string(forKey: USDAKeyStore.oldDefaultsKey) == "older")
+    }
 }
