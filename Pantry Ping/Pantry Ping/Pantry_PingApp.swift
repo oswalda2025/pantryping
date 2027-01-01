@@ -251,8 +251,8 @@ enum DatabaseLoader {
         return header[47] > 4
     }
 
-    // Whether every byte of the database and its "-wal" file can be read. Only used once the
-    // check has already complained.
+    // Whether every byte of the database and its "-wal" file can be read. Run ahead of the check,
+    // and again as proof when the check complains.
     nonisolated static func readsCompletely(_ url: URL) -> Bool {
         ["", "-wal"].allSatisfy { suffix in
             let path = url.path + suffix
