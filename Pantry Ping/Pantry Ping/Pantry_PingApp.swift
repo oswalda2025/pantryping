@@ -194,11 +194,15 @@ enum DatabaseLoader {
 
     // A failed read makes SQLite report damage that isn't there, so "damaged" needs proof:
     // the same report twice, from a file that can be read from end to end.
-    // shortcut: every launch reads the whole file, photos (up to 100 KB each) included. Cold on
-    // a Mac: about 2 s for 150 MB, 7 s for 600 MB (6,000 photos); check off the main thread,
-    // or less often, if real kitchens get that big.
+    // shortcut: every launch reads the whole file, photos (up to 100 KB each) included. Whole
+    // cold launch in a Mac simulator: about 1.7 s for 150 MB, 12 s for 600 MB (6,000 photos),
+    // much of it not this check. Check off the main thread, or less often, if real kitchens
+    // get that big.
     static func health(ofStoreAt url: URL, vfs: String? = nil,
                        isReadable: (URL) -> Bool = readsCompletely) -> Health {
+        // Reading the file straight through first makes the check, which jumps around in it,
+        // much faster on a cold launch. The answer doesn't matter here.
+        _ = isReadable(url)
         let first = quickCheck(url, vfs: vfs)
         guard case .damage = first else { return first == .ok ? .healthy : .notChecked }
         // Between the two checks: a disk that is failing through both fails this as well.
