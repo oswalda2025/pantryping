@@ -237,7 +237,7 @@ enum DatabaseLoader {
 
     // Whether every byte of the database and its "-wal" file can be read. Only used once the
     // check has already complained.
-    static func readsCompletely(_ url: URL) -> Bool {
+    nonisolated static func readsCompletely(_ url: URL) -> Bool {
         ["", "-wal"].allSatisfy { suffix in
             let path = url.path + suffix
             if !suffix.isEmpty && !FileManager.default.fileExists(atPath: path) { return true }
