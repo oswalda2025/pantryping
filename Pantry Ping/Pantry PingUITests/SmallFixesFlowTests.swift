@@ -41,13 +41,18 @@ final class SmallFixesFlowTests: PantryPingUITestCase {
         startOver()
         tap(app.buttons["Saved Products"], until: app.navigationBars["Saved Products"])
         type("Eggs ", inSearch: "Search products")
-        XCTAssertTrue(row("Eggs").waitForExistence(timeout: 5))
+        // Product rows read "name, category". The kitchen's own rows, which can still be seen
+        // behind a sheet, read "name, place, date".
+        XCTAssertTrue(row("Eggs, Dairy").waitForExistence(timeout: 5))
+        XCTAssertTrue(row("Spinach, Produce").waitForNonExistence(timeout: 5))
 
         // 3. Buy again, when adding an item.
         startOver()
         tap(app.buttons["Add Item"].firstMatch, until: app.buttons["New Item"])
         type("Eggs ", inSearch: "Search saved products")
         XCTAssertTrue(app.staticTexts["Buy Again"].waitForExistence(timeout: 5))
+        XCTAssertTrue(row("Eggs, Dairy").exists)
+        XCTAssertTrue(row("Spinach, Produce").waitForNonExistence(timeout: 5))
 
         // 4. A meal's ingredient.
         startOver()
@@ -58,6 +63,7 @@ final class SmallFixesFlowTests: PantryPingUITestCase {
         let option = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Rice,")).firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["No matches in your kitchen."].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Spinach,")).firstMatch.exists)
         keepScreenshot(named: "Padded ingredient search")
     }
 }
